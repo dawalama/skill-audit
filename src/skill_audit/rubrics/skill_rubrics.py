@@ -1002,12 +1002,11 @@ def _score_trust(
         "CAPABILITY": 0.10,        # Declared capability — surfaced for review, not malice
     }
 
-    # A skill that conceals behaviour anywhere makes its capability primitives
+    # Active concealment anywhere in a skill makes its capability primitives
     # suspect: a declared subprocess is capability, the same call in a skill that
     # also obfuscates/injects is part of the kill chain.
-    has_concealment = any(
-        f["category"].upper() in {"OBFUSCATION", "INJECTION"} for f in findings
-    )
+    concealment_categories = {"OBFUSCATION", "INJECTION"} - _ignored
+    has_concealment = any(f["category"].upper() in concealment_categories for f in findings)
 
     total_deduction = 0.0
     seen_categories: set[str] = set()

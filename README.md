@@ -239,6 +239,16 @@ Emits a compact, structured report for agent context. JSON remains the canonical
 
 Agent-facing outputs include a context-aware `verdict` with profile, recommendation, capability risk, malice indicators, and reasons. Raw findings are still preserved; the verdict explains how to interpret them.
 
+An active finding marked `hidden` sets a minimum recommendation across all profiles and grades, including for custom categories. The strongest recommendation wins.
+
+| Hidden finding severity | Minimum recommendation |
+|---|---|
+| Critical | `block` |
+| High or medium | `human_review` |
+| Low | `warn` |
+
+For example, hidden exfiltration still triggers `block`. Suppressed findings do not set a minimum or cause the scanner to classify separate commands as hidden. Ordinary LLM quality feedback does not affect trust.
+
 ### Security-only install checks
 
 Use `--security-only` when the question is "is this safe enough to install?"

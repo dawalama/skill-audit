@@ -6,6 +6,10 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+- Hidden findings now require at least a warning for low severity, human review for medium or high severity, and a block for critical severity. This applies to custom categories and can raise CI failures under `--fail-on`.
+- Suppressed injection and obfuscation findings no longer cause separate declared commands to be classified as hidden exfiltration.
+
 ## [0.11.0] - 2026-11-20
 
 ### Added

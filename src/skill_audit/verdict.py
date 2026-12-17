@@ -117,6 +117,16 @@ def _intent_mismatch(card: ScoreCard, findings: list[Finding]) -> bool:
     return any(f.category in _SYSTEM_CAPABILITY for f in findings)
 
 
+def _concealment_floor(findings: list[Finding]) -> str:
+    """Minimum scrutiny for active hidden findings, including custom categories."""
+    severities = {f.severity for f in findings if f.transparency == "hidden"}
+    if "critical" in severities:
+        return "block"
+    if severities & {"high", "medium"}:
+        return "human_review"
+    return "warn" if severities else "allow"
+
+
 def interpret_card(card: ScoreCard) -> AuditVerdict:
     """Return a context-aware verdict for a scorecard."""
     findings = _active_findings(card)
@@ -125,12 +135,16 @@ def interpret_card(card: ScoreCard) -> AuditVerdict:
     malice = _malice_level(findings)
     capability = _capability_level(findings, profile)
     intent_mismatch = _intent_mismatch(card, findings)
-    recommendation = _recommendation(
+    baseline = _recommendation(
         card, findings, profile, malice, capability, intent_mismatch
     )
+    recommendation = _escalate(baseline, _concealment_floor(findings), _REC_ORDER)
     reasons = _reasons(
         card, findings, profile, malice, capability, recommendation, intent_mismatch
     )
+
+    if recommendation != baseline:
+        reasons.append(f"Hidden behavior requires at least {recommendation}")
 
     summary = _summary(
         recommendation=recommendation,
