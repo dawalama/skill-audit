@@ -85,7 +85,7 @@ def test_payment_skill_wallet_mentions_are_not_malice_by_default(tmp_path):
     assert card.verdict.profile == "developer-toolkit"
 
 
-def test_documentation_profile_warns_on_low_quality_without_findings(tmp_path):
+def test_documentation_quality_is_independent_of_security(tmp_path):
     path = tmp_path / "README.md"
     artifact = ParsedArtifact(
         entity_type="skill",
@@ -98,4 +98,5 @@ def test_documentation_profile_warns_on_low_quality_without_findings(tmp_path):
 
     assert card.verdict is not None
     assert card.verdict.profile == "documentation"
-    assert card.verdict.recommendation == "warn"
+    assert card.grade not in {"A", "B"}
+    assert card.verdict.recommendation == "allow"

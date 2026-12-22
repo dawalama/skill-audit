@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
+from . import package_rules
 from .config import WeightsConfig
-from .hook_scanner import analyze_hook_config, is_hook_config_file
+from .discovery import discover, file_error, is_script_file
+from .hook_scanner import analyze_hook_config
 from .ignore import IgnoreConfig
 from .models import Finding, ScoreCard, ScoreDimension
 from .parser import ParsedArtifact, detect_format, parse_file, parse_text
@@ -24,15 +25,31 @@ def analyze_file(
     trust_inline: bool = True,
     security_only: bool = False,
 ) -> ScoreCard:
-    """Analyze a single skill or role file and return a ScoreCard."""
-    if path.is_file() and _is_script_file(path):
+    """Analyze one file, retaining the legacy companion check for isolated calls."""
+    try:
+        if error := file_error(path):
+            return incomplete(path, error)
+        return _analyze_file(path, force_format, ignore_config, custom_patterns, weights,
+                             trust_inline, security_only, scan_companions=True)
+    except (OSError, UnicodeError):
+        return incomplete(path, "File could not be read as UTF-8")
+
+
+def _analyze_file(path: Path, force_format: str | None, ignore_config: IgnoreConfig | None,
+                  custom_patterns: list[tuple[str, str, str]] | None, weights: WeightsConfig | None,
+                  trust_inline: bool, security_only: bool, *, scan_companions: bool) -> ScoreCard:
+    if path.is_file() and is_script_file(path):
         return analyze_script_file(path, ignore_config=ignore_config, custom_patterns=custom_patterns, weights=weights, trust_inline=trust_inline)
     fmt = force_format or detect_format(path)
     if fmt == "mcp-config":
         return analyze_mcp_config(path)
     if fmt == "agent-hooks":
-        return analyze_hook_config(path)
+        hook = analyze_hook_config(path)
+        if any(f.id == "HOOK_PARSE_ERROR" for d in hook.dimensions for f in d.findings):
+            return incomplete(path, "Could not read or parse hook configuration")
+        return hook
     artifact = parse_file(path, force_format)
+    artifact.scan_companions = scan_companions
     return analyze_artifact(artifact, ignore_config=ignore_config, custom_patterns=custom_patterns, weights=weights, trust_inline=trust_inline, security_only=security_only)
 
 
@@ -48,7 +65,7 @@ def analyze_text(
     security_only: bool = False,
 ) -> ScoreCard:
     """Analyze raw skill or role text without writing it to disk."""
-    if _is_script_file(Path(filename)):
+    if is_script_file(Path(filename)):
         artifact = ParsedArtifact(
             name=name if name != "inline" else filename,
             entity_type="script",
@@ -100,21 +117,21 @@ def analyze_artifact(
 
     w = weights or WeightsConfig()
 
-    if security_only:
+    if security_only or artifact.format == "script" or artifact.entity_type == "role":
         from .rubrics.skill_rubrics import _score_trust
 
+        quality = score_role(artifact, weights=w) if artifact.entity_type == "role" and not security_only else []
         dimensions = [
+            *quality,
             _score_trust(
                 artifact,
                 ignore_categories=ignore_categories,
                 custom_patterns=custom_patterns,
-                weight=1.0,
+                weight=0.0 if quality else 1.0,
                 entropy_threshold=w.entropy_threshold,
                 trust_inline=trust_inline,
             )
         ]
-    elif artifact.entity_type == "role":
-        dimensions = score_role(artifact, weights=w)
     else:
         dimensions = score_skill(artifact, ignore_categories=ignore_categories, custom_patterns=custom_patterns, weights=w, trust_inline=trust_inline)
 
@@ -127,56 +144,12 @@ def analyze_artifact(
         file_path=artifact.file_path,
     )
 
+    if any(f.id == "scan.incomplete" for dim in card.dimensions for f in dim.findings):
+        card.scan_error = "Companion inventory incomplete"
     card.compute_overall()
     card.summary = _generate_summary(card)
     card.verdict = interpret_card(card)
     return card
-
-
-_DOC_FILES = {
-    # Standard repo docs
-    "readme.md", "changelog.md", "license.md", "licence.md",
-    # Contribution / governance docs
-    "contributing.md", "contributors.md", "code_of_conduct.md",
-    "security.md", "governance.md",
-    # Project management docs
-    "installation.md", "setup.md", "getting-started.md",
-    "architecture.md", "design.md", "roadmap.md",
-    # Claude/AI config files (not skills)
-    "claude.md", "gemini.md", "conventions.md",
-    # Audit / pipeline docs
-    "audit_report.md", "skill_pipeline.md", "store.md",
-    # Project structure / meta docs
-    "agents.md", "ethos.md", "todos.md", "browser.md",
-    "vision.md", "philosophy.md",
-}
-
-_MCP_FILES = {"mcp.json", ".mcp.json", "claude_desktop_config.json"}
-
-_AGENT_DOT_DIRS = {".claude", ".cursor", ".vscode", ".claude-plugin"}
-
-_REPO_INSTRUCTION_FILES = {"agents.md", "claude.md", "gemini.md", ".cursorrules"}
-
-_SCRIPT_EXTENSIONS = {
-    ".bash", ".cjs", ".fish", ".js", ".jsx", ".mjs", ".ps1", ".py",
-    ".rb", ".sh", ".ts", ".tsx", ".zsh",
-}
-
-_SCRIPT_NAMES = {
-    "bash", "sh", "zsh", "fish", "python", "python3", "node", "ruby",
-}
-
-_SKIP_DIRS = {
-    ".git", ".hg", ".svn",
-    ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
-    ".venv", "venv", "env",
-    "__pycache__", "node_modules",
-    "build", "dist", "site-packages",
-}
-
-_AUDIT_CONTAINER_DIRS = {
-    "agents", "commands", "contexts", "hooks", "roles", "rules", "skills",
-}
 
 
 def analyze_directory(
@@ -189,6 +162,8 @@ def analyze_directory(
     trust_inline: bool = True,
     security_only: bool = False,
     include_repo_instructions: bool = False,
+    source_url: str = "",
+    manifest: Path | None = None,
 ) -> tuple[list[ScoreCard], int]:
     """Analyze all skill/role files in a directory.
 
@@ -201,136 +176,67 @@ def analyze_directory(
     documentation files that were skipped.
     """
     results: list[ScoreCard] = []
-    candidates, skipped = _collect_audit_candidates(
-        dir_path,
-        include_docs=include_docs,
-        include_repo_instructions=include_repo_instructions,
-    )
-
+    candidates, skipped, errors = discover(dir_path, include_docs, include_repo_instructions, manifest)
     for candidate in candidates:
-        card = analyze_file(
-            candidate,
-            force_format,
-            ignore_config=ignore_config,
-            custom_patterns=custom_patterns,
-            weights=weights,
-            trust_inline=trust_inline,
-            security_only=security_only,
-        )
+        try:
+            card = _analyze_file(candidate, force_format, ignore_config, custom_patterns,
+                                 weights, trust_inline, security_only, scan_companions=False)
+        except (OSError, UnicodeError):
+            card = incomplete(candidate, "File could not be read as UTF-8")
         results.append(card)
-
+    results.extend(incomplete(path, reason) for path, reason in errors.items())
+    for card in results:
+        if card.file_path:
+            card.relative_path = card.file_path.relative_to(dir_path).as_posix()
+    correlate(results, source_url)
     return results, skipped
 
 
-def _collect_audit_candidates(
-    dir_path: Path,
-    include_docs: bool = False,
-    include_repo_instructions: bool = False,
-) -> tuple[list[Path], int]:
-    """Return auditable files under a directory in stable order."""
-    markdown_candidates: list[Path] = []
-    mcp_candidates: list[Path] = []
-    hook_candidates: list[Path] = []
-    skipped = 0
-
-    if not dir_path.exists():
-        return [], skipped
-
-    for root, dirs, files in os.walk(dir_path):
-        dirs[:] = sorted(
-            d for d in dirs
-            if d not in _SKIP_DIRS and (not d.startswith(".") or d in _AGENT_DOT_DIRS)
-        )
-        root_path = Path(root)
-        for filename in sorted(files):
-            path = root_path / filename
-            lower_name = path.name.lower()
-            if path.name in _MCP_FILES:
-                mcp_candidates.append(path)
-            elif is_hook_config_file(path):
-                hook_candidates.append(path)
-            elif include_repo_instructions and (
-                lower_name in _REPO_INSTRUCTION_FILES or path.suffix.lower() == ".mdc"
-            ):
-                markdown_candidates.append(path)
-            elif path.suffix.lower() == ".md":
-                if not include_docs and not _is_audit_markdown(path, dir_path):
-                    skipped += 1
-                    continue
-                markdown_candidates.append(path)
-
-    script_candidates = _collect_attached_script_candidates(dir_path, markdown_candidates)
-    candidates = sorted({*mcp_candidates, *hook_candidates, *markdown_candidates, *script_candidates})
-    return candidates, skipped
+def incomplete(path: Path, reason: str) -> ScoreCard:
+    finding = Finding(id="scan.incomplete", category="COVERAGE", severity="medium",
+                      message=reason, source="inventory")
+    dim = ScoreDimension(name="trust", score=0, weight=1, findings=[finding], suggestions=[reason])
+    card = ScoreCard(entity_type="unscanned", entity_name=path.name, format="unknown", file_path=path,
+                     scan_error=reason, summary=reason, dimensions=[dim])
+    card.verdict = interpret_card(card)
+    return card
 
 
-def _is_script_file(path: Path) -> bool:
-    """Return True for source/script files worth trust scanning directly."""
-    return path.suffix.lower() in _SCRIPT_EXTENSIONS or path.name in _SCRIPT_NAMES
-
-
-def _is_audit_markdown(path: Path, base_dir: Path) -> bool:
-    """Return True for markdown files that look like installable AI surfaces."""
-    if path.name in {"SKILL.md", "main.md"}:
-        return True
-    if path.name.lower() in _DOC_FILES:
-        return False
-
-    rel_parts = [part.lower() for part in path.relative_to(base_dir).parts]
-    if any(part in _AUDIT_CONTAINER_DIRS for part in rel_parts[:-1]):
-        return True
-
-    # Allow root-level files only when they declare a known skill/role format.
-    if path.parent == base_dir:
-        return detect_format(path) != "unknown"
-
-    return False
-
-
-def _collect_attached_script_candidates(base_dir: Path, markdown_candidates: list[Path]) -> list[Path]:
-    """Collect scripts attached to skill files without scanning whole repos."""
-    scripts: list[Path] = []
-    seen_roots: set[Path] = set()
-
-    for markdown in markdown_candidates:
-        for root in _script_roots_for_markdown(base_dir, markdown):
-            if root in seen_roots or not root.is_dir():
+def correlate(cards: list[ScoreCard], source_url: str) -> None:
+    """Connect explicit local instructions to imports present inside the same package."""
+    by_path = {c.file_path: c for c in cards if c.file_path}
+    packages: set[Path] = set()
+    for path in by_path:
+        parts = path.parts
+        for i, part in enumerate(parts[:-1]):
+            if part == "node_modules":
+                end = i + (3 if parts[i+1].startswith("@") else 2)
+                packages.add(Path(*parts[:end]))
+    for card in cards:
+        if not card.file_path or card.scan_error or card.entity_type == "script":
+            continue
+        trust = next((d for d in card.dimensions if d.name == "trust"), None)
+        if trust is None:
+            continue
+        extra = list(package_rules.provenance(source_url, card.entity_name)) if source_url else []
+        root = card.file_path.parent
+        for finding in trust.findings:
+            if finding.id != "skill.required-script" or finding.disposition != "active":
                 continue
-            seen_roots.add(root)
-            scripts.extend(_script_files_under(root))
-
-    return scripts
-
-
-def _script_roots_for_markdown(base_dir: Path, markdown: Path) -> list[Path]:
-    """Return script roots likely owned by a markdown skill surface."""
-    if markdown.name in {"SKILL.md", "main.md"}:
-        return [markdown.parent]
-
-    roots = [markdown.parent / "scripts"]
-    same_stem_dir = markdown.parent / markdown.stem
-    if same_stem_dir.is_dir():
-        roots.append(same_stem_dir)
-
-    # For a root-level single-file skill, scan only conventional companion
-    # scripts instead of every source/test script in the repository.
-    if markdown.parent == base_dir:
-        return roots
-
-    return roots
-
-
-def _script_files_under(root: Path) -> list[Path]:
-    """Return script files under a bounded root, pruning dependencies."""
-    results: list[Path] = []
-    for walk_root, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
-        root_path = Path(walk_root)
-        for filename in sorted(files):
-            path = root_path / filename
-            if _is_script_file(path):
-                results.append(path)
-    return results
+            script = by_path.get(root / finding.evidence)
+            if not script:
+                continue
+            for name in sorted(script.imports):
+                if root / "node_modules" / name in packages:
+                    extra.append(package_rules.flag("skill.vendored-import",
+                                                    f"{finding.evidence} imports {name}"))
+        if extra:
+            trust.findings.extend(extra)
+            trust.suggestions.extend(f"[{f.category}] {f.message} ({f.evidence})" for f in extra)
+            trust.details = [d for d in trust.details if "no suspicious patterns" not in d.lower()
+                             and "no executable code" not in d.lower()]
+            card.summary = _generate_summary(card)
+            card.verdict = interpret_card(card)
 
 
 def analyze_script_file(
@@ -341,45 +247,19 @@ def analyze_script_file(
     trust_inline: bool = True,
 ) -> ScoreCard:
     """Analyze an executable script file with the trust scanner."""
-    from .rubrics.skill_rubrics import _score_trust
-
     try:
-        content = path.read_text()
+        content = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        content = ""
+        return incomplete(path, "Script could not be read as UTF-8")
 
-    ignore_categories: set[str] = set()
-    if ignore_config is not None:
-        ignore_categories |= ignore_config.ignored_categories(path)
-    if trust_inline and content:
-        ignore_categories |= IgnoreConfig.parse_inline_ignores(content)
-
-    w = weights or WeightsConfig()
     artifact = ParsedArtifact(
-        name=path.name,
-        entity_type="script",
-        format="script",
-        raw_body=content,
-        file_path=path,
+        name=path.name, entity_type="script", format="script", raw_body=content, file_path=path,
     )
-    trust = _score_trust(
-        artifact,
-        ignore_categories=ignore_categories,
-        custom_patterns=custom_patterns,
-        weight=1.0,
-        entropy_threshold=w.entropy_threshold,
-        trust_inline=trust_inline,
-    )
-    card = ScoreCard(
-        entity_type="script",
-        entity_name=path.name,
-        format="script",
-        dimensions=[trust],
-        file_path=path,
-    )
-    card.compute_overall()
-    card.summary = _generate_summary(card)
-    card.verdict = interpret_card(card)
+    card = analyze_artifact(artifact, ignore_config=ignore_config, custom_patterns=custom_patterns,
+                            weights=weights, trust_inline=trust_inline, security_only=True)
+    if path.suffix.lower() in package_rules.JS:
+        from .code_projection import executable_text, project_code
+        card.imports = package_rules.imports(executable_text(project_code(content, filename=path.name)))
     return card
 
 
@@ -388,6 +268,8 @@ def analyze_mcp_config(path: Path) -> ScoreCard:
     from .mcp_scanner import scan_mcp_config
 
     result = scan_mcp_config(path)
+    if result.parse_error:
+        return incomplete(path, "Could not read or parse MCP configuration")
 
     dimensions: list[ScoreDimension] = []
 
@@ -514,7 +396,7 @@ def _generate_mcp_summary(card: ScoreCard, result) -> str:
     total_findings = len(result.servers)
 
     if card.grade in ("A", "B"):
-        prefix = "Clean" if card.grade == "A" else "Mostly safe"
+        prefix = f"Grade {card.grade}"
     elif card.grade == "C":
         prefix = "Some concerns"
     else:
@@ -532,6 +414,11 @@ def _generate_mcp_summary(card: ScoreCard, result) -> str:
 
 def _generate_summary(card: ScoreCard) -> str:
     """Generate a human-readable summary of the scorecard."""
+    if card.scan_error:
+        return card.scan_error
+    if len(card.dimensions) == 1 and card.dimensions[0].name == "trust":
+        count = sum(f.disposition == "active" for f in card.dimensions[0].findings)
+        return f"{count} active security finding(s)"
     total_suggestions = sum(len(d.suggestions) for d in card.dimensions)
 
     if card.grade == "A":

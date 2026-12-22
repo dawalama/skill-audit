@@ -133,10 +133,12 @@ def _build_llm_content(artifact) -> str:
 def audit(
     path: str = typer.Argument(..., help="File, directory, or URL to audit"),
     format: str | None = typer.Option(None, "--format", "-f", help="Force format: dotai-skill, dotai-role, claude-native"),
-    output: str = typer.Option("table", "--output", "-o", help="Output format: table, json, sarif, toon, markdown, html"),
+    output: str = typer.Option("table", "--output", "-o", help="Output format: table, json, report, sarif, toon, markdown, html"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show per-dimension details and suggestions"),
     min_grade: str | None = typer.Option(None, "--min-grade", help="Exit 1 if below grade (A/B/C/D) — useful for CI"),
     fail_on: str | None = typer.Option(None, "--fail-on", help="Exit 1 if trust verdict meets or exceeds threshold (warn, human_review, block)"),
+    mode: str = typer.Option("author", "--mode", help="author or install. Install ignores target suppressions and requires coverage."),
+    fail_on_incomplete: bool = typer.Option(False, "--fail-on-incomplete", help="Exit 1 on partial or empty scans"),
     summary: bool = typer.Option(False, "--summary", help="Summary table only (for directories)"),
     security_only: bool = typer.Option(False, "--security-only", help="Run only trust/security checks; skip quality scoring"),
     llm: bool = typer.Option(False, "--llm", help="Enable LLM review for deeper analysis (uses claude CLI, OpenRouter, or Ollama)"),
@@ -144,7 +146,7 @@ def audit(
     llm_model: str | None = typer.Option(None, "--llm-model", help="Override LLM model (e.g. anthropic/claude-sonnet-4-5)"),
     no_cache: bool = typer.Option(False, "--no-cache", help="Skip LLM cache and force fresh review"),
     include_docs: bool | None = typer.Option(None, "--include-docs", help="Include documentation files (README, CONTRIBUTING, etc.) in directory scans"),
-    include_repo_instructions: bool = typer.Option(False, "--include-repo-instructions", help="Include repo AI instruction files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .cursor/rules/*.mdc) in directory scans"),
+    include_repo_instructions: bool = typer.Option(False, "--include-repo-instructions", help="Include repo AI instruction files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .windsurfrules, .cursor/rules/*.mdc) in directory scans"),
     trust_target_ignore: bool = typer.Option(False, "--trust-target-ignore", help="Honor .skill-audit-ignore files inside remote repos (off by default for safety)"),
 ):
     """Audit a skill or role file for quality and trust.
@@ -172,7 +174,7 @@ def audit(
       ai-skill-audit audit https://github.com/user/skills     GitHub repo
       ai-skill-audit audit https://github.com/user/repo/blob/main/SKILL.md
     """
-    from .analyzer import analyze_directory, analyze_file
+    from .analyzer import analyze_directory, analyze_file, correlate
     from .fetcher import cleanup_temp, fetch_remote, is_remote
     from .formatters import (
         format_html,
@@ -184,9 +186,13 @@ def audit(
         format_toon,
     )
     from .ignore import load_ignore_config
+    from .models import ScanSummary
 
+    if mode not in {"install", "author"}:
+        raise typer.BadParameter("Choose author or install", param_hint="--mode")
+    install = mode == "install"
     # Load config and apply defaults (CLI flags override config values)
-    cfg = load_config()
+    cfg = load_config(include_project=not install)
     if output == "table" and cfg.output != "table":
         output = cfg.output
     if min_grade is None and cfg.min_grade:
@@ -213,12 +219,12 @@ def audit(
     _is_remote = is_remote(path)
     if _is_remote:
         try:
-            _stderr.print(f"  [dim]Fetching {path}...[/dim]")
+            _stderr.print("  [dim]Fetching remote source...[/dim]")
             target, is_temp = fetch_remote(path)
             if is_temp:
                 temp_path = target
         except ValueError as e:
-            _stderr.print(f"[red]{e}[/red]")
+            _stderr.print("[red]Could not fetch remote source[/red]")
             raise typer.Exit(1) from e
     else:
         target = Path(path).expanduser().resolve()
@@ -233,20 +239,28 @@ def audit(
     # docs as installable skills; pass --include-docs to include them.
     if include_docs is None:
         include_docs = False
-    _trust_ignore = trust_target_ignore if _is_remote else True
-    _trust_inline = not _is_remote  # Local files trusted, remote files not
+    _trust_ignore = not install and (trust_target_ignore if _is_remote else True)
+    _trust_inline = not (_is_remote or install)
 
     # Load ignore configuration
     ignore_config = load_ignore_config(target, trust_target_ignore=_trust_ignore)
 
     skipped = 0
-    if target.is_dir():
-        cards, skipped = analyze_directory(target, format, ignore_config=ignore_config, custom_patterns=cfg.custom_patterns or None, weights=cfg.weights, include_docs=include_docs, trust_inline=_trust_inline, security_only=security_only, include_repo_instructions=include_repo_instructions)
-        if not cards:
-            _stderr.print(f"[yellow]No skill/role files found in {target}[/yellow]")
-            raise typer.Exit(0)
+    manifest = target if target.is_file() and target.name in {"SKILL.md", "main.md"} and not _is_remote else None
+    source_url = path if _is_remote else ""
+    if target.is_dir() or manifest:
+        cards, skipped = analyze_directory(
+            target.parent if manifest else target, format, ignore_config=ignore_config,
+            custom_patterns=cfg.custom_patterns or None, weights=cfg.weights, include_docs=include_docs,
+            trust_inline=_trust_inline, security_only=security_only,
+            include_repo_instructions=include_repo_instructions, source_url=source_url, manifest=manifest,
+        )
     else:
-        cards = [analyze_file(target, format, ignore_config=ignore_config, custom_patterns=cfg.custom_patterns or None, weights=cfg.weights, trust_inline=_trust_inline, security_only=security_only)]
+        cards = [analyze_file(target, format, ignore_config=ignore_config,
+                              custom_patterns=cfg.custom_patterns or None, weights=cfg.weights,
+                              trust_inline=_trust_inline, security_only=security_only)]
+        cards[0].relative_path = target.name
+        correlate(cards, source_url)
 
     # LLM review (runs before output so HTML can include findings)
     llm_results: dict[str, list] = {}
@@ -261,39 +275,52 @@ def audit(
         else:
             files_to_review: list[tuple[str, str, str]] = []  # (name, content, review_type)
             for card in cards:
+                if manifest and card.file_path != manifest:
+                    continue
+                if card.scan_error or (card.file_path and "node_modules" in card.file_path.parts):
+                    continue
                 if card.file_path and card.file_path.exists():
                     if card.entity_type == "mcp-config":
                         clean = card.file_path.read_text()
-                        files_to_review.append((card.entity_name, clean, "mcp"))
+                        files_to_review.append((card.review_key, clean, "mcp"))
                     else:
                         artifact = parse_for_llm(card.file_path)
                         clean = _build_llm_content(artifact)
-                        files_to_review.append((card.entity_name, clean, "skill"))
+                        files_to_review.append((card.review_key, clean, "skill"))
 
             if files_to_review:
                 for fname, content, rtype in files_to_review:
                     review = review_skill(content, provider=provider, model=llm_model, no_cache=no_cache, review_type=rtype)
-                    if review.findings:
+                    if review.error:
+                        _stderr.print("LLM review failed for one file. Static results retained.")
+                    elif review.findings:
                         llm_results[fname] = review.findings
 
                 # Fold the semantic findings into each verdict (escalate-only) so
                 # the LLM review affects the decision, not just the display.
                 from .verdict import fold_llm_findings
                 for card in cards:
-                    card_llm = llm_results.get(card.entity_name)
+                    card_llm = llm_results.get(card.review_key)
                     if card_llm:
                         card.verdict = fold_llm_findings(card.verdict, card_llm)
 
     # Output
-    if output == "json":
-        print(format_json(cards, audit_payload=security_only))
+    scan = ScanSummary.collect(cards, skipped, "package" if target.is_dir() or manifest else "file")
+    if not cards:
+        _stderr.print(scan.describe())
+    if output in {"json", "report"}:
+        print(format_json(cards, audit_payload=security_only, scan=scan, envelope=output == "report"))
     elif output == "sarif":
-        print(format_sarif(cards, llm_findings=llm_results or None))
+        print(format_sarif(cards, llm_findings=llm_results or None, scan=scan))
     elif output == "toon":
-        print(format_toon(cards))
+        print(format_toon(cards, scan=scan))
     elif output == "html":
         # Build command string for the report header
         cmd_parts = ["ai-skill-audit", "audit", path]
+        if install:
+            cmd_parts.extend(["--mode", "install"])
+        if include_repo_instructions:
+            cmd_parts.append("--include-repo-instructions")
         if format:
             cmd_parts.extend(["--format", format])
         if llm:
@@ -304,23 +331,27 @@ def audit(
             cmd_parts.append("--security-only")
         cmd_parts.extend(["--output", "html"])
         audit_cmd = " ".join(cmd_parts)
-        print(format_html(cards, llm_findings=llm_results or None, audit_source=path, audit_command=audit_cmd))
+        print(format_html(cards, llm_findings=llm_results or None, audit_source=path, audit_command=audit_cmd, scan=scan))
     elif output == "markdown":
+        print(scan.describe())
         for card in cards:
             print(format_markdown(card))
-    elif target.is_dir() and summary:
+    elif summary and cards:
         format_summary_table(cards)
     else:
         for card in cards:
             format_table(card, verbose=verbose)
-        if target.is_dir() and len(cards) > 1:
+        if len(cards) > 1:
             format_summary_table(cards)
+
+    if output == "table":
+        console.print(scan.describe())
 
     if skipped > 0:
         _stderr.print(f"  [dim]Skipped {skipped} documentation file(s) (README, CONTRIBUTING, etc.). Use --include-docs to scan them.[/dim]\n")
 
     # Print LLM findings to terminal (for non-HTML output)
-    if llm_results and output not in ("html", "json", "sarif"):
+    if llm_results and output not in ("html", "json", "report", "sarif", "toon"):
         from .formatters import format_llm_findings
         label = f"{len(llm_results)} file(s)" if len(llm_results) > 1 else list(llm_results.keys())[0]
         has_mcp = any(c.entity_type == "mcp-config" for c in cards)
@@ -334,16 +365,17 @@ def audit(
                 console.print()
         console.print()
 
+    if (install or fail_on_incomplete) and scan.coverage != "complete":
+        if temp_path:
+            cleanup_temp(temp_path)
+        raise typer.Exit(1)
+
     # Check verdict threshold (--fail-on)
     if fail_on:
         fail_val = _verdict_order[fail_on]
-        verdict_failures = [
-            c for c in cards
-            if c.verdict and _verdict_order.get(c.verdict.recommendation, 0) >= fail_val
-        ]
-        if verdict_failures:
+        if _verdict_order[scan.recommendation] >= fail_val:
             _stderr.print(
-                f"[red]{len(verdict_failures)} file(s) met or exceeded trust threshold '{fail_on}'[/red]"
+                f"[red]Scan met or exceeded trust threshold '{fail_on}'[/red]"
             )
             if temp_path:
                 cleanup_temp(temp_path)
@@ -355,7 +387,7 @@ def audit(
         min_val = grade_order.get(min_grade.upper(), 0)
         failures = [c for c in cards if grade_order.get(c.grade, 0) < min_val]
         if failures:
-            console.print(f"[red]{len(failures)} file(s) below minimum grade {min_grade}[/red]")
+            _stderr.print(f"[red]{len(failures)} file(s) below minimum grade {min_grade}[/red]")
             if temp_path:
                 cleanup_temp(temp_path)
             raise typer.Exit(1)

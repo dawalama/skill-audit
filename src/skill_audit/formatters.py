@@ -8,7 +8,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from . import __version__
-from .models import ScoreCard
+from .models import ScanSummary, ScoreCard
 
 
 def format_table(card: ScoreCard, verbose: bool = False) -> None:
@@ -18,8 +18,8 @@ def format_table(card: ScoreCard, verbose: bool = False) -> None:
     grade_color = _grade_color(card.grade)
     # The letter grade is a QUALITY grade; trust is the verdict's recommendation.
     # Keep the two axes distinct so a low grade can't be misread as "malicious".
-    title = f"[bold]{card.entity_name}[/bold] ({card.entity_type}) — Quality: [{grade_color}]{card.grade}[/{grade_color}] ({card.overall_score:.0%})"
-    subtitle = f"Format: {card.format}"
+    title = f"[bold]{card.entity_name}[/bold] ({card.entity_type}) — {card.score_label}: [{grade_color}]{card.grade}[/{grade_color}] ({card.overall_score:.0%})"
+    subtitle = card.relative_path or f"Format: {card.format}"
     if card.verdict:
         subtitle += f"  ·  Trust: {card.verdict.recommendation}"
 
@@ -136,7 +136,7 @@ def format_llm_findings(findings: list, entity_name: str, model: str,
         return
 
     if not findings:
-        console.print(f"    [green]Clean — no issues found[/green] [dim]({model})[/dim]")
+        console.print(f"    [green]No flags raised by the LLM review[/green] [dim]({model})[/dim]")
         return
 
     severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -201,11 +201,18 @@ def format_llm_findings(findings: list, entity_name: str, model: str,
     console.print(f"    [dim]{len(findings)} finding(s) via {model}[/dim]")
 
 
-def format_json(cards: list[ScoreCard], *, audit_payload: bool = False) -> str:
-    """Format scorecards as JSON."""
-    if audit_payload:
-        return json.dumps([c.to_audit_payload() for c in cards], indent=2)
-    return json.dumps([c.to_dict() for c in cards], indent=2)
+def format_json(cards: list[ScoreCard], *, audit_payload: bool = False,
+                scan: ScanSummary | None = None, envelope: bool = False) -> str:
+    """Keep the array interface and offer a report envelope for empty scans."""
+    rows = [c.to_audit_payload() if audit_payload else c.to_dict() for c in cards]
+    if scan:
+        for card, row in zip(cards, rows, strict=True):
+            row["relative_path"] = card.review_key
+            if not envelope:
+                row["scan"] = scan.model_dump()
+        if envelope:
+            return json.dumps({"scan": scan.model_dump(), "files": rows}, indent=2)
+    return json.dumps(rows, indent=2)
 
 
 _SARIF_LEVEL = {
@@ -219,6 +226,7 @@ _SARIF_LEVEL = {
 def format_sarif(
     cards: list[ScoreCard],
     llm_findings: dict[str, list] | None = None,
+    scan: ScanSummary | None = None,
 ) -> str:
     """Format scorecards as SARIF v2.1.0 for CI / GitHub Code Scanning."""
     rules_by_id: dict[str, dict] = {}
@@ -276,8 +284,8 @@ def format_sarif(
                     "properties": props,
                 })
 
-        if llm_findings and card.entity_name in llm_findings:
-            for lf in llm_findings[card.entity_name]:
+        if llm_findings and card.review_key in llm_findings:
+            for lf in llm_findings[card.review_key]:
                 sev = getattr(lf, "severity", "medium")
                 cat = getattr(lf, "category", "LLM_REVIEW")
                 rule_id = f"LLM_{cat}"
@@ -319,15 +327,17 @@ def format_sarif(
                     }
                 },
                 "results": results,
+                **({"properties": {"scan": scan.model_dump()}} if scan else {}),
             }
         ],
     }
     return json.dumps(sarif, indent=2)
 
 
-def format_toon(cards: list[ScoreCard]) -> str:
+def format_toon(cards: list[ScoreCard], scan: ScanSummary | None = None) -> str:
     """Format scorecards as compact TOON for agent context."""
     payload = {
+        **({"scan": scan.model_dump()} if scan else {}),
         "audits": [_card_to_agent_dict(card) for card in cards],
     }
     return _to_toon(payload)
@@ -366,7 +376,7 @@ def _card_to_agent_dict(card: ScoreCard) -> dict:
         "format": card.format,
         "grade": card.grade,
         "overall_score": round(card.overall_score, 3),
-        "file_path": card.file_path.name if card.file_path else None,
+        "file_path": card.relative_path or (card.file_path.name if card.file_path else None),
         "summary": card.summary,
         "verdict": verdict,
         "dimensions": dimensions,
@@ -395,10 +405,8 @@ def _risk_summary(card: ScoreCard, findings: list[dict]) -> dict:
         action = "human_review"
     elif counts["medium"] or counts["low"]:
         action = "warn"
-    elif card.grade in {"A", "B"}:
-        action = "allow"
     else:
-        action = "warn"
+        action = "allow"
 
     return {
         "active_findings": len(active),
@@ -512,7 +520,7 @@ def format_markdown(card: ScoreCard) -> str:
     lines = [
         f"# {card.entity_name} ({card.entity_type})",
         "",
-        f"**Quality grade:** {card.grade} ({card.overall_score:.0%})  ",
+        f"**{card.score_label} grade:** {card.grade} ({card.overall_score:.0%})  ",
     ]
     if card.verdict:
         lines.append(
@@ -522,6 +530,7 @@ def format_markdown(card: ScoreCard) -> str:
         )
     lines += [
         f"**Format:** {card.format}  ",
+        *([f"**File:** `{card.relative_path}`"] if card.relative_path else []),
         "",
         "## Dimensions",
         "",
@@ -561,11 +570,12 @@ def format_summary_table(cards: list[ScoreCard]) -> None:
     table.add_column("Grade", justify="center")
     table.add_column("Score", justify="right")
     table.add_column("Issues", justify="right")
+    table.add_column("Trust")
 
     for card in sorted(cards, key=lambda c: c.overall_score, reverse=True):
         grade_color = _grade_color(card.grade)
         suggestions = sum(len(d.suggestions) for d in card.dimensions)
-        file_name = card.file_path.name if card.file_path else "?"
+        file_name = card.relative_path or (card.file_path.name if card.file_path else "?")
         table.add_row(
             file_name,
             card.entity_type,
@@ -573,6 +583,7 @@ def format_summary_table(cards: list[ScoreCard]) -> None:
             f"[{grade_color}]{card.grade}[/{grade_color}]",
             f"{card.overall_score:.0%}",
             str(suggestions) if suggestions else "-",
+            card.verdict.recommendation if card.verdict else "-",
         )
 
     console.print()
@@ -580,7 +591,7 @@ def format_summary_table(cards: list[ScoreCard]) -> None:
 
     if cards:
         avg = sum(c.overall_score for c in cards) / len(cards)
-        console.print(f"\n  {len(cards)} files analyzed, average score: {avg:.0%}")
+        console.print(f"\n  {len(cards)} results, average score: {avg:.0%}")
     console.print()
 
 
@@ -604,7 +615,7 @@ def _trust_badge(card: ScoreCard) -> str:
     )
 
 
-def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = None, audit_source: str = "", audit_command: str = "") -> str:
+def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = None, audit_source: str = "", audit_command: str = "", scan: ScanSummary | None = None) -> str:
     """Generate a self-contained HTML report for scorecards.
 
     Args:
@@ -641,7 +652,7 @@ def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = N
 
     def _render_card(card: ScoreCard) -> str:
         gc = grade_colors.get(card.grade, "#888")
-        slug = _slug(card.entity_name)
+        slug = _slug(card.review_key)
         sections = []
 
         # Header
@@ -649,12 +660,12 @@ def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = N
   <div class="card-header">
     <div class="card-title">
       <h2>{_esc(card.entity_name)}</h2>
-      <span class="badge" style="background:{gc}" title="Quality grade">{_esc(card.grade)}</span>{_trust_badge(card)}
+      <span class="badge" style="background:{gc}" title="{card.score_label} grade">{_esc(card.grade)}</span>{_trust_badge(card)}
     </div>
     <div class="card-meta">
       <span class="tag">{_esc(card.entity_type)}</span>
       <span class="tag">{_esc(card.format)}</span>
-      <span class="score-label">Quality: {card.overall_score:.0%}{_trust_label(card)}</span>
+      <span class="score-label">{card.score_label}: {card.overall_score:.0%}{_trust_label(card)}</span>
     </div>
   </div>''')
 
@@ -710,7 +721,7 @@ def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = N
             sections.append('  </details>')
 
         # LLM findings
-        card_llm = (llm_findings or {}).get(card.entity_name, [])
+        card_llm = (llm_findings or {}).get(card.review_key, [])
         if card_llm:
             severity_colors = {
                 "critical": "#dc2626", "high": "#ef4444",
@@ -749,10 +760,10 @@ def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = N
         rows = []
         for card in sorted_cards:
             gc = grade_colors.get(card.grade, "#888")
-            fname = card.file_path.name if card.file_path else "?"
+            fname = card.relative_path or (card.file_path.name if card.file_path else "?")
             suggestions = sum(len(d.suggestions) for d in card.dimensions)
             issue_str = str(suggestions) if suggestions else "-"
-            slug = _slug(card.entity_name)
+            slug = _slug(card.review_key)
             rows.append(f'''      <tr>
         <td><a href="#{slug}">{_esc(fname)}</a></td>
         <td class="hide-mobile">{_esc(card.entity_type)}</td>
@@ -771,7 +782,7 @@ def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = N
 {"".join(rows)}
     </tbody>
   </table>
-  <p class="avg-score">{len(cards)} files analyzed &mdash; average score: {avg:.0%}</p>
+  <p class="avg-score">{len(cards)} results &mdash; average score: {avg:.0%}</p>
 </div>'''
 
     card_html = "\n".join(_render_card(c) for c in cards)
@@ -944,6 +955,7 @@ def format_html(cards: list[ScoreCard], llm_findings: dict[str, list] | None = N
   <h1>Skill Audit Report</h1>
 {f'  <div class="audit-meta"><code>{_esc(audit_command)}</code></div>' if audit_command else ''}
 {f'  <p class="audit-source">Source: <code>{_esc(audit_source)}</code></p>' if audit_source else ''}
+{f'<p><strong>{_esc(scan.describe())}</strong></p>' if scan else ''}
 {summary_html}
 {card_html}
   <footer>Generated by ai-skill-audit v{__version__}</footer>

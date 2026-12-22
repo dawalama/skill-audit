@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://pypi.org/project/ai-skill-audit/)
 
-Audit AI skill and role files for quality and trust. Catches bad prompts before they reach your agent.
+Inspect instructions, bundled scripts, hooks and permissions before installing an AI skill. See which files were analyzed and why the scanner recommends review.
 
 **[Live demo and reports](https://dawalama.github.io/skill-audit/)** | **[PyPI](https://pypi.org/project/ai-skill-audit/)** | **[Examples](examples/remote-audits.md)**
 
@@ -17,7 +17,7 @@ The AI skill ecosystem is growing fast — 80k+ community skills across Claude C
 
 **skill-audit** scores skill and role files across quality and security dimensions so you can:
 
-- **Vet before installing** — is this community skill safe and well-written?
+- **Vet before installing** — inspect what a community skill asks your agent to run.
 - **Catch threats** — prompt injection, hardcoded secrets, reverse shells, persistence backdoors, crypto miners, credential logging, data exfiltration
 - **Improve what you write** — get specific, actionable feedback on your own skills
 - **Gate quality and trust in CI** — fail pipelines on quality grade (`--min-grade`) or trust verdict (`--fail-on`), and emit SARIF for code scanning
@@ -75,9 +75,11 @@ Automatically detects and scans `mcp.json`, `.mcp.json`, and `claude_desktop_con
 
 Automatically detects and scans agent lifecycle hook configurations (`hooks.json`, `.claude/hooks.json`, and `.claude/settings.json` / `.claude/settings.local.json` when a `"hooks"` key is present). Extracts commands from lifecycle events (`PreToolUse`, `PostToolUse`, `SessionStart`, `UserPromptSubmit`, `Stop`, etc.) and runs the trust scanner against them.
 
-Directory scans also descend into `.claude`, `.cursor`, `.vscode`, and `.claude-plugin` to surface hidden hook and MCP configs. Pass `--include-repo-instructions` to also scan repository AI instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`).
+Directory scans also descend into `.claude`, `.cursor`, `.vscode`, `.agents`, `.codex`, `.windsurf` and `.claude-plugin` to surface hidden hook and MCP configs. Pass `--include-repo-instructions` to also scan repository AI instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.cursor/rules/*.mdc`).
 
-### Roles (4 dimensions)
+### Roles (4 quality dimensions)
+
+Role audits also run the trust scanner. Its findings affect the security recommendation while the four dimensions below determine the grade.
 
 | Dimension | What it checks |
 |-----------|---------------|
@@ -249,19 +251,47 @@ An active finding marked `hidden` sets a minimum recommendation across all profi
 
 For example, hidden exfiltration still triggers `block`. Suppressed findings do not set a minimum or cause the scanner to classify separate commands as hidden. Ordinary LLM quality feedback does not affect trust.
 
-### Security-only install checks
-
-Use `--security-only` when the question is "is this safe enough to install?"
-rather than "is this skill well-written?"
+### Review a third-party skill before installation
 
 ```bash
-ai-skill-audit audit SKILL.md --security-only
-ai-skill-audit audit SKILL.md --security-only --output json
+ai-skill-audit audit ./skill --mode install --security-only --fail-on human_review
+ai-skill-audit audit ./skill/SKILL.md --mode install --security-only --output report
 ```
 
-Security-only mode runs the trust/security scanner and skips quality dimensions
-such as completeness, clarity, actionability, safety, and testability. With
-`--output json`, it emits the stable audit payload from `ScoreCard.to_audit_payload()`.
+The CLI scans a local `SKILL.md` or `main.md` with its package scripts. A directory audit
+covers all discovered packages and reports the strongest recommendation across the scan.
+A URL pointing to one file covers that file alone. Use a repository or directory to include
+dependencies. The Python API offers `analyze_directory` for per-file evidence and
+`ScanSummary.collect(cards, skipped)` in `skill_audit.models` for aggregation.
+
+- `--mode install` ignores inline suppression comments, target ignore files and project
+  configuration. Home configuration still applies. It exits 1 on partial or empty coverage.
+  Add `--fail-on human_review` to also fail on review or block recommendations.
+- `--mode author` is the default and keeps local suppressions. Use
+  `--fail-on-incomplete` to require complete coverage in this mode.
+- `--security-only` skips quality scoring. A low documentation grade alone cannot
+  raise a trust recommendation. Use `--min-grade` to enforce quality separately.
+- `--output report` produces JSON with a `scan` summary and a `files` array, even for
+  empty scans. `--output json` keeps the array format and adds `scan` and `relative_path`
+  to each result. SARIF stores the summary in `runs[0].properties.scan`.
+
+**Coverage** is `complete` when eligible files in the requested scope were analyzed,
+`partial` on read errors, skipped package links or budget limits, and `empty` when no
+eligible files were found. The limits are 2,000 candidates, 2 MiB per file and 32 MiB
+of candidate content per scan. Documentation and unsupported formats are outside the
+default scope. A complete scan can still miss harmful behavior.
+
+**Bundled code** includes JavaScript and TypeScript under `node_modules` inside
+skill roots. Unrelated repository dependencies stay excluded. Static checks flag
+mandatory local commands, imports of bundled packages, and combinations of encoded
+data, decompression and dynamic execution in one file. They never unpack or execute
+the payload. Co-occurrence is a review signal, not proof of data flow. Vendored files
+are excluded from optional LLM review. Source checks use the supplied URL and a small
+built-in list of skill names. No registry lookup is performed.
+
+Run `python -m pytest tests/test_packages.py` for the offline regression fixtures.
+They exercise the [LeaderboardCoup report](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)
+and benign controls using inert text. Their pass rate does not measure detection across the marketplace.
 
 ### Audit a directory
 

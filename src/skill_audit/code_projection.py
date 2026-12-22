@@ -55,7 +55,7 @@ def _normalize_language(*, language: str, filename: str) -> str:
         return "shell"
     if lang in {"javascript", "js", "node"} or suffix in {"js", "cjs", "mjs", "jsx"}:
         return "javascript"
-    if lang in {"typescript", "ts"} or suffix in {"ts", "tsx"}:
+    if lang in {"typescript", "ts"} or suffix in {"ts", "tsx", "cts", "mts"}:
         return "typescript"
     return lang or suffix
 

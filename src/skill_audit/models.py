@@ -64,6 +64,17 @@ class ScoreCard(BaseModel):
     summary: str = ""
     file_path: Path | None = None
     verdict: AuditVerdict | None = None
+    imports: set[str] = Field(default_factory=set, exclude=True)
+    scan_error: str = ""
+    relative_path: str = ""
+
+    @property
+    def score_label(self) -> str:
+        return "Trust" if _is_security_only(self.dimensions) else "Quality"
+
+    @property
+    def review_key(self) -> str:
+        return self.relative_path or self.entity_name
 
     def compute_overall(self) -> None:
         """Compute weighted overall score and grade from dimensions."""
@@ -116,7 +127,7 @@ class ScoreCard(BaseModel):
             severity: sum(1 for finding in active if finding["severity"] == severity)
             for severity in ("critical", "high", "medium", "low")
         }
-        risk = _risk_from_findings(severity_counts, self.overall_score)
+        risk = "unknown" if self.scan_error else _risk_from_findings(severity_counts)
 
         return {
             "summary": {
@@ -163,11 +174,39 @@ def _is_security_only(dimensions: list[ScoreDimension]) -> bool:
     return len(dimensions) == 1 and dimensions[0].name == "trust"
 
 
-def _risk_from_findings(severity_counts: dict[str, int], score: float) -> str:
+def _risk_from_findings(severity_counts: dict[str, int]) -> str:
     if severity_counts["critical"]:
         return "critical"
     if severity_counts["high"]:
         return "high"
-    if severity_counts["medium"] or score < 0.7:
+    if severity_counts["medium"]:
         return "medium"
     return "low"
+
+
+class ScanSummary(BaseModel):
+    """Aggregate over the requested scope, including all nested skill packages."""
+
+    scope: str
+    coverage: str
+    analyzed: int
+    skipped_docs: int
+    errors: int
+    recommendation: str
+
+    @classmethod
+    def collect(cls, cards: list[ScoreCard], skipped: int = 0, scope: str = "package") -> "ScanSummary":
+        errors = sum(bool(c.scan_error) for c in cards)
+        status = "partial" if errors else "complete" if cards else "empty"
+        order = ["allow", "warn", "human_review", "block"]
+        recommendations = [c.verdict.recommendation for c in cards if c.verdict]
+        if status != "complete":
+            recommendations.append("human_review")
+        return cls(scope=scope, coverage=status, analyzed=len(cards) - errors,
+                   skipped_docs=skipped, errors=errors,
+                   recommendation=max(recommendations, key=order.index, default="human_review"))
+
+    def describe(self) -> str:
+        return (f"{self.scope.capitalize()} recommendation {self.recommendation} · "
+                f"Coverage {self.coverage} · {self.analyzed} analyzed · "
+                f"{self.errors} errors · {self.skipped_docs} documents skipped")

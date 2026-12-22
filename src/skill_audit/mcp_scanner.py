@@ -116,10 +116,16 @@ def scan_mcp_config(path: Path) -> McpScanResult:
         result.overall_risk = "medium"
         result.summary = f"Could not parse {path.name}: {e}"
         return result
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         result.parse_error = f"Cannot read file: {e}"
         result.overall_risk = "medium"
         result.summary = f"Cannot read {path.name}: {e}"
+        return result
+
+    if not isinstance(data, dict):
+        result.parse_error = "Expected a JSON object"
+        result.overall_risk = "medium"
+        result.summary = result.parse_error
         return result
 
     # Find the servers dict — supports both top-level and nested

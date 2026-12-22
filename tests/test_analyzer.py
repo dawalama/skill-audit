@@ -141,9 +141,10 @@ class TestAnalyzeFile:
         assert "testability" in dim_names
         assert "trust" in dim_names
 
-    def test_role_has_4_dimensions(self, high_quality_role):
+    def test_role_has_four_quality_dimensions_and_independent_trust(self, high_quality_role):
         card = analyze_file(high_quality_role)
-        assert len(card.dimensions) == 4
+        assert len(card.dimensions) == 5
+        assert next(d.weight for d in card.dimensions if d.name == "trust") == 0
         dim_names = [d.name for d in card.dimensions]
         assert "persona_clarity" in dim_names
         assert "principles_quality" in dim_names

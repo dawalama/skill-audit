@@ -139,11 +139,15 @@ def interpret_card(card: ScoreCard) -> AuditVerdict:
         card, findings, profile, malice, capability, intent_mismatch
     )
     recommendation = _escalate(baseline, _concealment_floor(findings), _REC_ORDER)
+    if card.scan_error:
+        recommendation = _escalate(recommendation, "human_review", _REC_ORDER)
     reasons = _reasons(
         card, findings, profile, malice, capability, recommendation, intent_mismatch
     )
 
-    if recommendation != baseline:
+    if card.scan_error:
+        reasons.insert(0, card.scan_error)
+    elif recommendation != baseline:
         reasons.append(f"Hidden behavior requires at least {recommendation}")
 
     summary = _summary(
@@ -263,6 +267,8 @@ def _recommendation(
         if profile in {"developer-toolkit", "deployment", "browser-automation", "security-research", "documentation"}:
             return "human_review"
         return "block"
+    if any(f.id == "skill.vendored-import" for f in findings):
+        return "human_review"
     if "OBFUSCATION" in categories:
         return "human_review"
     if malice == "high":
@@ -275,9 +281,7 @@ def _recommendation(
         return "human_review"
     if capability == "medium":
         return "warn"
-    if card.grade in {"A", "B"}:
-        return "allow"
-    return "warn"
+    return "warn" if "INDICATOR" in categories else "allow"
 
 
 def _reasons(

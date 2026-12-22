@@ -35,6 +35,7 @@ class ParsedArtifact(BaseModel):
     anti_patterns: list[str] = Field(default_factory=list)
 
     # Raw
+    scan_companions: bool = True
     raw_body: str = ""
     sections: dict[str, str] = Field(default_factory=dict)
     frontmatter: dict[str, str] = Field(default_factory=dict)
@@ -85,7 +86,7 @@ def detect_format_from_text(content: str, filename: str = "inline.md") -> str:
     if filename == "hooks.json":
         return "agent-hooks"
 
-    if filename.endswith(".mdc") or filename == ".cursorrules":
+    if filename.endswith(".mdc") or filename in {".cursorrules", ".windsurfrules"}:
         return "claude-native"
 
     fm = _extract_frontmatter(content)

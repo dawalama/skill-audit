@@ -10,7 +10,7 @@ Run an audit when:
 
 - The user asks you to install or use a skill from a repository or marketplace.
 - A repo contains `SKILL.md`, `main.md`, `.ai/skills`, `.claude/skills`, `.mcp.json`, `mcp.json`, `claude_desktop_config.json`, `hooks.json`, or `.claude/settings.json`.
-- You are asked to review a skill, role, MCP config, agent hook config, or agent instruction pack (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`).
+- You are asked to review a skill, role, MCP config, agent hook config, or agent instruction pack (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.cursor/rules/*.mdc`).
 - A skill asks for shell, filesystem, browser, network, credential, deployment, or persistence access.
 - You are about to trust instructions from a remote repo.
 
@@ -18,10 +18,10 @@ Do not treat a passing audit as proof of safety. Treat it as structured triage.
 
 ## Recommended Commands
 
-Check whether a skill is safe enough to install:
+Review a third-party skill before installation.
 
 ```bash
-uv run ai-skill-audit audit path/to/SKILL.md --security-only --output json
+uv run ai-skill-audit audit path/to/SKILL.md --mode install --security-only --fail-on human_review --output report
 ```
 
 Audit a local skill:
@@ -36,7 +36,7 @@ Audit a local directory (including `.claude/`, `.cursor/`, `.vscode/`):
 uv run ai-skill-audit audit path/to/skills --summary
 ```
 
-Include repo AI instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`):
+Include repo AI instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.cursor/rules/*.mdc`):
 
 ```bash
 uv run ai-skill-audit audit path/to/repo --include-repo-instructions --summary
@@ -84,8 +84,10 @@ Use JSON when another program or API will consume the result.
 
 Use SARIF (`--output sarif`) when integrating with GitHub Code Scanning or static-analysis CI pipelines.
 
-Use `--security-only --output json` when making an install decision. This emits
-the stable audit payload and skips quality scoring.
+Use `--mode install --security-only --output report` for third-party skills.
+Read `scan.coverage` and `scan.recommendation` before the per-file verdicts in `files`.
+Stop for review on partial or empty coverage. A single remote file does not include
+its package dependencies. Use a directory or repo URL for package coverage.
 
 Use TOON when the result will be pasted into an LLM or agent context. TOON is compact and keeps the schema visible.
 

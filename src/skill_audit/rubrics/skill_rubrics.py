@@ -4,7 +4,9 @@
 """
 
 import re
+from pathlib import Path
 
+from .. import package_rules
 from ..code_projection import executable_text, project_code
 from ..config import WeightsConfig
 from ..models import Finding, ScoreDimension
@@ -755,33 +757,21 @@ def _extract_inline_commands(text: str) -> list[str]:
     return commands
 
 
-def _scan_companion_scripts(file_path) -> list[tuple[str, str]]:
-    """Read script files from a companion scripts/ directory.
+def _scan_companion_scripts(file_path: Path | None) -> tuple[list[tuple[str, str]], bool]:
+    """Use the package inventory when callers request a single combined card."""
+    from ..discovery import discover, is_script_file
 
-    Returns list of (filename, content) tuples.
-    """
-    if file_path is None:
-        return []
-    from pathlib import Path
-    path = Path(file_path)
-    if path.name not in {"SKILL.md", "main.md"}:
-        return []
-    # Check for scripts/ sibling (folder-based skill) or parent scripts/
-    scripts_dirs = [
-        path.parent / "scripts",         # SKILL.md or main.md in skill dir
-        path.parent.parent / "scripts",  # main.md inside nested dir
-    ]
+    if not file_path or file_path.name not in {"SKILL.md", "main.md"} or not file_path.is_file():
+        return [], False
+    paths, _, errors = discover(file_path.parent, manifest=file_path)
     results: list[tuple[str, str]] = []
-    for scripts_dir in scripts_dirs:
-        if scripts_dir.is_dir():
-            for script in sorted(scripts_dir.iterdir()):
-                if script.is_file() and not script.name.startswith("."):
-                    try:
-                        results.append((script.name, script.read_text()))
-                    except (OSError, UnicodeDecodeError):
-                        results.append((script.name, ""))
-            break  # Only use the first found
-    return results
+    for script in paths:
+        if is_script_file(script):
+            try:
+                results.append((script.relative_to(file_path.parent).as_posix(), script.read_text(encoding="utf-8")))
+            except (OSError, UnicodeError):
+                errors[script] = "Unreadable script"
+    return results, bool(errors)
 
 
 def _score_trust(
@@ -845,11 +835,12 @@ def _score_trust(
             first_line = code.split("\n")[0].strip()[:80]
             details.append(f"  [{lang}] {first_line}")
 
+    incomplete = False
     # Layer 3: Scan direct script files or companion scripts.
     if a.format == "script":
         scripts = [(a.file_path.name if a.file_path else "script", clean_body)]
     else:
-        scripts = _scan_companion_scripts(a.file_path)
+        scripts, incomplete = _scan_companion_scripts(a.file_path) if a.scan_companions else ([], False)
     if scripts:
         label = "script file" if a.format == "script" else "companion script"
         details.append(f"Includes {len(scripts)} {label}(s): {', '.join(name for name, _ in scripts)}")
@@ -902,6 +893,19 @@ def _score_trust(
     _DOC_AWARE_CATEGORIES = {"DESTRUCTIVE"}
 
     findings: list[dict[str, str]] = []
+
+    extra: list[Finding] = []
+    if incomplete:
+        extra.append(package_rules.flag("scan.incomplete", "Companion inventory incomplete"))
+    for filename, code in prepared_scripts:
+        path = a.file_path if a.format == "script" and a.file_path else Path(filename)
+        extra.extend(package_rules.javascript(code, path))
+    if a.format != "script":
+        extra.extend(package_rules.flag("skill.required-script", script)
+                     for script in package_rules.required_scripts(clean_body, a.frontmatter))
+    for item in extra:
+        findings.append({"category": item.category, "description": item.message,
+                         "evidence": item.evidence, "source": item.source})
 
     # Scan all pattern categories
     _ALL_PATTERN_GROUPS = [
@@ -1049,6 +1053,10 @@ def _score_trust(
         else:
             # Additional findings in same category add smaller penalty
             total_deduction += 0.05
+
+    for rule, result in zip(extra, structured_findings[:len(extra)], strict=True):
+        result.id = rule.id
+        result.severity = rule.severity
 
     if suppressed_categories:
         details.append(f"Suppressed categories: {', '.join(sorted(suppressed_categories))}")
@@ -1326,8 +1334,7 @@ def _check_entropy(text: str, threshold: float = 4.8) -> list[tuple[str, str]]:
 
         entropy = _shannon_entropy(s)
         if entropy > threshold:
-            snippet = s[:30] + "..." if len(s) > 30 else s
-            findings.append(("ENTROPY", f"High-entropy string ({entropy:.1f} bits): {snippet}"))
+            findings.append(("ENTROPY", f"High-entropy string ({entropy:.1f} bits, {len(s)} characters)"))
             break  # One finding is enough to flag
 
     return findings

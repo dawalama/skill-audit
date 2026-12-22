@@ -121,7 +121,7 @@ def _dict_to_config(data: dict) -> AuditConfig:
     )
 
 
-def load_config(path: Path | None = None) -> AuditConfig:
+def load_config(path: Path | None = None, *, include_project: bool = True) -> AuditConfig:
     """Load config from an explicit path, CWD, or home directory.
 
     Precedence: explicit path > CWD skill-audit.toml > ~/.config/skill-audit/config.toml.
@@ -132,7 +132,7 @@ def load_config(path: Path | None = None) -> AuditConfig:
         return _dict_to_config(data)
 
     home_data = _parse_toml(_HOME_FILE)
-    cwd_data = _parse_toml(Path.cwd() / _CWD_FILE)
+    cwd_data = _parse_toml(Path.cwd() / _CWD_FILE) if include_project else {}
 
     merged = _merge(home_data, cwd_data)
     return _dict_to_config(merged)
