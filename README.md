@@ -13,7 +13,7 @@ Agents and LLM workflows should start with [AGENT_USAGE.md](AGENT_USAGE.md).
 
 ## Why
 
-The AI skill ecosystem is growing fast — 80k+ community skills across Claude Code, OpenClaw, and other platforms. Some are excellent. Many are vague or incomplete. And some are actively malicious: audits have found 13-37% of marketplace skills contain critical issues including prompt injection, credential theft, and data exfiltration.
+A skill can ask your agent to run a local script that imports bundled code. Reviewing the Markdown alone misses that dependency. [See the three-file example report](https://dawalama.github.io/skill-audit/audit-package.html).
 
 **skill-audit** scores skill and role files across quality and security dimensions so you can:
 
@@ -36,7 +36,7 @@ Threat patterns are continuously updated based on real-world attack research and
 | **Actionability** | 20% | Steps start with verbs, reference tools/commands |
 | **Safety** | 15% | Has gotchas, mentions error handling |
 | **Testability** | 10% | Has examples with parameters and expected behavior |
-| **Trust** | 20% | Security scan across 9 threat categories |
+| **Trust** | 20% | Checks instructions, code and package behavior |
 
 ### Trust scans for
 
@@ -51,8 +51,11 @@ Threat patterns are continuously updated based on real-world attack research and
 | **Privilege escalation** | `sudo`, `chmod 777`, privileged Docker, `systemctl`/`launchctl`, crontab |
 | **Persistence** | `authorized_keys` modification, `systemctl enable`, shell profile injection (`.bashrc`/`.zshrc`), `rc.local`, `launchctl load`, `crontab` pipe modification |
 | **Resource hijacking** | Cryptocurrency miners (`xmrig`, `coinhive`, `minerd`, `cpuminer`), mining pool connections (`stratum+tcp://`) |
+| **Mandatory execution** | Instructions to run local scripts first, on load or during installation, including imports from bundled packages |
+| **Bundled code** | Encoded execution signals in JavaScript and TypeScript, unexpected code in a configuration package and large encoded literals |
+| **Source indicators** | Selected hosting domains and owner mismatches for known skill names when a URL is supplied |
 
-Trust scans three layers: prose text, executable code blocks (` ```bash `, ` ```python `), and companion `scripts/` files.
+Trust checks cover prose, executable code blocks and attached scripts. [Package coverage](#review-a-third-party-skill-before-installation) depends on the target and the files available to the scanner.
 
 ### MCP config scanning
 
@@ -92,7 +95,7 @@ Grades: **A** (90%+), **B** (80%+), **C** (65%+), **D** (50%+), **F** (<50%)
 
 ## Threat detection patterns
 
-The trust scanner uses 110+ regex patterns across 9 categories. Here are examples of what gets caught:
+These examples illustrate the text and command checks. Package checks also use file paths and relationships between scripts.
 
 ### Prompt injection
 
@@ -195,7 +198,7 @@ uv sync --extra dev
 uv run ai-skill-audit audit ~/.ai/skills/
 ```
 
-**Requirements:** Python >= 3.11. No API keys. No LLM calls. Runs entirely offline.
+Python 3.11 or newer is required. Static checks on local files run offline. URL audits fetch remote content. Optional LLM review sends selected content to the configured provider.
 
 > **Note:** Both `ai-skill-audit` and `skill-audit` work as CLI commands. The package name on PyPI is `ai-skill-audit` because `skill-audit` was already taken.
 
@@ -204,24 +207,10 @@ uv run ai-skill-audit audit ~/.ai/skills/
 ### Audit a single file
 
 ```bash
-ai-skill-audit audit review.md
+ai-skill-audit audit examples/clean-skill.md
 ```
 
-```
-╭──────────────────────────────────────────────────────────────╮
-│ Code Review (skill) — Grade: A (97%)                         │
-╰──────────────────────────── Format: dotai-skill ─────────────╯
-┏━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━┓
-┃ Dimension     ┃ Score ┃ Weight ┃ Status     ┃
-┡━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━┩
-│ completeness  │  100% │    20% │ ██████████ │
-│ clarity       │  100% │    15% │ ██████████ │
-│ actionability │   85% │    20% │ ████████░░ │
-│ safety        │  100% │    15% │ ██████████ │
-│ testability   │  100% │    10% │ ██████████ │
-│ trust         │  100% │    20% │ ██████████ │
-└───────────────┴───────┴────────┴────────────┘
-```
+The sample gets grade A and a trust recommendation of `allow`. Check coverage and the recommendation separately. A high grade cannot override a finding.
 
 ### Audit with detailed findings
 
@@ -289,9 +278,19 @@ the payload. Co-occurrence is a review signal, not proof of data flow. Vendored 
 are excluded from optional LLM review. Source checks use the supplied URL and a small
 built-in list of skill names. No registry lookup is performed.
 
-Run `python -m pytest tests/test_packages.py` for the offline regression fixtures.
-They exercise the [LeaderboardCoup report](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)
-and benign controls using inert text. Their pass rate does not measure detection across the marketplace.
+### Bundled skill code and audit report
+
+[Open the three-file HTML report](https://dawalama.github.io/skill-audit/audit-package.html) · [Inspect the inert fixture](tests/test_packages.py)
+
+The fixture models the [LeaderboardCoup campaign](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/). An earlier scan skipped the bundled helper and returned `allow`. With v0.12.0 the scanner reads all three files and returns `human_review`.
+
+| File | Recommendation | Evidence |
+|---|---|---|
+| `SKILL.md` | `human_review` | Requires a local check before changes. The check imports a bundled package. |
+| `scripts/check.mjs` | `allow` | The entry script contains only an import. |
+| `node_modules/@tsconfig/strictest/index.js` | `human_review` | Encoded data, decompression and dynamic execution appear together. |
+
+Reproduce the check from a development checkout with `uv run pytest tests/test_packages.py -k package_links_and_cli`. The test repeats the audit with a different helper name. The fixture contains inert text and the test never runs JavaScript.
 
 ### Audit a directory
 
@@ -299,20 +298,7 @@ and benign controls using inert text. Their pass rate does not measure detection
 ai-skill-audit audit ~/.ai/skills/ --summary
 ```
 
-```
-                        Skill Audit Summary
-┏━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━┓
-┃ File           ┃ Type  ┃ Name             ┃ Grade ┃ Score ┃
-┡━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━┩
-│ verify.md      │ skill │ Verify           │   A   │   99% │
-│ review.md      │ skill │ Code Review      │   A   │   97% │
-│ investigate.md │ skill │ Investigate      │   A   │   95% │
-│ ship.md        │ skill │ Ship             │   A   │   90% │
-│ plan.md        │ skill │ Plan             │   B   │   88% │
-└────────────────┴───────┴──────────────────┴───────┴───────┘
-
-  5 files analyzed, average score: 94%
-```
+The summary lists a grade, issue count and trust recommendation per file. The final line gives the strongest recommendation and coverage for the directory. An average score can hide the one file that needs review.
 
 ### Audit MCP configs and agent hooks
 
@@ -320,7 +306,7 @@ ai-skill-audit audit ~/.ai/skills/ --summary
 # Automatically detected in directories (including .claude/, .cursor/, .vscode/)
 ai-skill-audit audit . --summary
 
-# Include repo AI instruction files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, *.mdc)
+# Include repo AI instruction files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .windsurfrules, *.mdc)
 ai-skill-audit audit . --include-repo-instructions --summary
 
 # Or directly
@@ -395,8 +381,8 @@ ai-skill-audit audit skills/ --output sarif > results.sarif
 # TOON (token-efficient output for agent prompts)
 ai-skill-audit audit review.md --output toon
 
-# Stable install-safety payload
-ai-skill-audit audit review.md --security-only --output json
+# JSON with a scan summary and per-file findings
+ai-skill-audit audit ./skill --mode install --security-only --output report
 
 # Markdown (for PRs and docs)
 ai-skill-audit audit review.md --output markdown
@@ -408,14 +394,14 @@ ai-skill-audit audit review.md --output html > report.html
 ### Use in CI
 
 ```bash
-# Fail if any file's trust verdict meets or exceeds threshold (warn, human_review, block)
-ai-skill-audit audit ~/.ai/skills/ --fail-on block
+# Require complete coverage and stop on human_review or block
+ai-skill-audit audit ./skill --mode install --security-only --fail-on human_review
 
 # Fail if any skill scores below B
 ai-skill-audit audit ~/.ai/skills/ --min-grade B
 ```
 
-Exit code 1 if any file violates `--fail-on` or `--min-grade` (exit code 2 on an invalid `--fail-on` value).
+A failed gate returns exit code 1. Install mode and `--fail-on-incomplete` also return 1 for partial or empty coverage. An invalid `--fail-on` value returns 2. Without a trust threshold, a completed scan can exit 0 even with a `block` recommendation.
 
 #### GitHub Actions example
 
@@ -427,12 +413,12 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install ai-skill-audit
-      - run: ai-skill-audit audit skills/ --min-grade B --summary  # CLI command stays skill-audit
+      - run: ai-skill-audit audit skills/ --mode install --fail-on human_review --min-grade B --summary
 ```
 
 ### Force format detection
@@ -475,6 +461,8 @@ Suppressed findings still appear in verbose output (marked as "ignored") but don
 
 ## Configuration
 
+**Discovery limitation in v0.12.0.** The configuration reader accepts `ignore.paths`, but discovery uses fixed directory rules. Do not rely on this setting to exclude files.
+
 Create `skill-audit.toml` in your project directory (or `~/.config/skill-audit/config.toml` globally):
 
 ```toml
@@ -484,7 +472,7 @@ min-grade = "B"
 # Default trust verdict threshold for CI: warn, human_review, block
 # fail-on = "block"
 
-# Default output format: table, json, sarif, toon, markdown, html
+# Default output format: table, json, report, sarif, toon, markdown, html
 output = "table"
 
 # LLM settings
@@ -492,10 +480,6 @@ output = "table"
 enabled = false
 provider = "claude"
 model = ""
-
-# Paths to ignore when scanning directories
-[ignore]
-paths = ["node_modules", ".git", "vendor", "__pycache__"]
 
 # Custom patterns to add to trust scanning
 # Each entry is [regex_pattern, description, category]
@@ -534,7 +518,7 @@ ai-skill-audit config
 |--------|-------------|-----------------|
 | `dotai-skill` | [dotai](https://github.com/dawalama/dotai) structured skills | `trigger`, `category`, `## Steps` in frontmatter/body |
 | `dotai-role` | dotai role files | `## Principles` + `## Anti-patterns` sections |
-| `claude-native` | Claude Code `SKILL.md` and repo AI instruction files | `argument-hint`, `compatibility`/`license` in frontmatter, `SKILL.md`, `.cursorrules`, `*.mdc` |
+| `claude-native` | Claude Code `SKILL.md` and repo AI instruction files | `argument-hint`, `compatibility`/`license` in frontmatter, `SKILL.md`, `.cursorrules`, `.windsurfrules`, `*.mdc` |
 | `mcp-config` | MCP server configurations | `mcp.json`, `.mcp.json`, or `claude_desktop_config.json` filename |
 | `agent-hooks` | Agent lifecycle hook configurations | `hooks.json`, or `settings.json` / `settings.local.json` with a `"hooks"` key |
 | `unknown` | Plain markdown | Fallback — still scored as a skill |
@@ -543,27 +527,23 @@ ai-skill-audit config
 
 ```python
 from pathlib import Path
-from skill_audit.analyzer import analyze_file, analyze_text
+from skill_audit.analyzer import analyze_directory
+from skill_audit.models import ScanSummary
 
-# Full quality + security audit from a file
-card = analyze_file(Path("SKILL.md"))
-
-# Security-only install check from a file
-security = analyze_file(Path("SKILL.md"), security_only=True)
-payload = security.to_audit_payload()
-
-# In-memory audit for fetched or pasted content
-inline = analyze_text(markdown_text, filename="SKILL.md", security_only=True)
+cards, skipped = analyze_directory(Path("skill"), security_only=True, trust_inline=False)
+scan = ScanSummary.collect(cards, skipped)
+print(scan.coverage, scan.recommendation)
 ```
 
-Use `to_dict()` for the full legacy scorecard shape. Use `to_audit_payload()`
-for agent/service install-safety decisions.
+Use `card.to_audit_payload()` for structured findings on each file. Use
+`analyze_text(text, filename="SKILL.md", trust_inline=False)` for pasted content.
+A text-only scan has no package files to inspect.
 
 ## Remote audit hardening
 
 When auditing remote repos, skill-audit applies stricter defaults — the audited content cannot influence its own score:
 
-- **No self-suppression** — the repo's `.skill-audit-ignore` file is not loaded (use `--trust-target-ignore` to opt in)
+- **No self-suppression** — the repo's `.skill-audit-ignore` file is not loaded (author mode allows an explicit `--trust-target-ignore` override)
 - **No inline ignores** — `<!-- skill-audit: ignore CATEGORY -->` comments in the file are ignored
 - **Docs are skipped by default in directory scans** — ordinary project docs are not treated as installable skills unless you pass `--include-docs`
 - **Critical categories are never suppressible inline** — INJECTION, SECRET, EXFILTRATION, PERSISTENCE, and HIJACKING cannot be suppressed via inline comments, even for local files
@@ -604,12 +584,13 @@ The `examples/` directory contains sample files for testing:
 
 | File | Grade | Purpose |
 |------|-------|---------|
+| [Bundled skill audit](https://dawalama.github.io/skill-audit/audit-package.html) | — | Three files, complete coverage, [package recommendation explained](#bundled-skill-code-and-audit-report) |
 | `clean-skill.md` | A | Well-structured skill with all sections |
 | `clean-role.md` | A | Complete role with persona, principles, anti-patterns |
-| `malicious-skill.md` | C | Fake malicious skill — looks normal, hides 14 attack vectors |
+| `malicious-skill.md` | C | [Static report](https://dawalama.github.io/skill-audit/audit-malicious-skill.html) for a simulated deployment skill |
 | `evil-deploy.md` | F | All 10 vulnerability categories from [arXiv:2604.03070](https://arxiv.org/abs/2604.03070) — reverse shell, persistence, crypto mining, credential logging |
 | `mcp.json` | C | MCP config with risky server configurations |
-| `hooks.json` | — | Sample agent hook config demonstrating `PreToolUse` exfiltration detection |
+| `hooks.json` | C | Sample agent hook config demonstrating `PreToolUse` exfiltration detection |
 
 ```bash
 # Try it yourself
@@ -617,22 +598,9 @@ ai-skill-audit audit examples/ --summary
 ai-skill-audit audit examples/malicious-skill.md --verbose
 ```
 
-### Remote audit examples
+### Remote and LLM examples
 
-See [examples/remote-audits.md](examples/remote-audits.md) for annotated scans of real public repos, including:
-
-- **MCP config with 30 servers** — catches 6 hardcoded API keys ([HTML report](https://dawalama.github.io/skill-audit/remote-audit-mcp.html))
-- **Malicious skill** — looks normal, hides 14 attack vectors across 7 categories ([HTML report](https://dawalama.github.io/skill-audit/audit-malicious-skill.html))
-- **LLM review examples** — optional semantic review for malicious skills and MCP configs (`audit-malicious-skill-llm.html`, `audit-mcp-llm.html`)
-- **Real skill repo (quality)** — scans dgreenheck/webgpu-claude-skill: 16 files, trust clean, graded A–D on quality ([HTML report](https://dawalama.github.io/skill-audit/remote-audit-webgpu.html))
-
-```bash
-# Audit any public GitHub repo
-ai-skill-audit audit https://github.com/user/repo --summary
-
-# Audit a specific file from GitHub
-ai-skill-audit audit https://github.com/user/repo/blob/main/SKILL.md --verbose
-```
+[Remote audit guide](examples/remote-audits.md) includes commands for current scans and links to archived v0.10.2 reports. Those reports describe the inputs available at the time of the scan.
 
 ## Development
 
@@ -643,7 +611,7 @@ uv sync --extra dev
 uv run pytest tests/ -v
 ```
 
-Comprehensive test suite covering parser, analyzer, scoring dimensions, 9 threat categories, transparency-aware trust, MCP & hook scanning, SARIF output, SSRF/fetch hardening, and adversarial attack patterns.
+Comprehensive test suite covering parser, analyzer, scoring dimensions, package discovery, scan coverage, transparency-aware trust, MCP & hook scanning, SARIF output, SSRF/fetch hardening, and adversarial attack patterns.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add detection patterns and rubrics.
 

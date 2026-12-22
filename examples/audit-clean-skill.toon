@@ -1,3 +1,10 @@
+scan:
+  scope: file
+  coverage: complete
+  analyzed: 1
+  skipped_docs: 0
+  errors: 0
+  recommendation: allow
 audits[1]:
   - entity_type: skill
     entity_name: Code Review

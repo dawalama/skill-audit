@@ -16,9 +16,29 @@ uv run mypy                   # type check
 `ruff` and `mypy` run as a `lint` job in CI, so a PR must be lint- and
 type-clean to merge. Run them locally before submitting.
 
+## Package checks
+
+Start with [the three-file example](https://dawalama.github.io/skill-audit/audit-package.html).
+Reproduce both package names with `uv run pytest tests/test_packages.py -k package_links_and_cli`.
+
+1. `src/skill_audit/discovery.py` selects files and enforces scan budgets. Keep repository instruction files opt-in.
+2. `package_rules.py` defines stable rule IDs, severity and evidence for scripts, required commands and known sources.
+3. `analyzer.py` links instructions to imports within a package. `verdict.py` interprets active findings.
+4. `ScanSummary.collect` in `models.py` reports the strongest recommendation and coverage across the scan.
+
+Use inert text fixtures for package tests. Include a benign control, a renamed dependency and a coverage failure where relevant. Assert the rule ID, affected file, recommendation and CLI exit code. Never execute fixture scripts.
+
+## Keeping examples current
+
+Run `uv run python -m tests.test_docs` from the repository root after changing the
+version, scanner output or sample inputs. Review the generated HTML and TOON
+diffs before committing. The existing pytest CI job checks current reports,
+local site links and install commands. Archived remote and LLM reports keep
+their original version and require no network calls.
+
 ## Adding detection patterns
 
-Detection patterns live in `src/skill_audit/rubrics/skill_rubrics.py`. Each pattern is a tuple of `(regex, description)` in one of 9 categories:
+The nine text pattern groups in `src/skill_audit/rubrics/skill_rubrics.py` use `(regex, description)` tuples. Package checks have a separate rule registry.
 
 | Category | Variable | What it catches |
 |----------|----------|----------------|
@@ -52,7 +72,7 @@ Pattern coverage is informed by [arXiv:2604.03070](https://arxiv.org/abs/2604.03
 
 Quality rubrics are in:
 - `src/skill_audit/rubrics/skill_rubrics.py` — 6 dimensions for skills
-- `src/skill_audit/rubrics/role_rubrics.py` — 4 dimensions for roles
+- `src/skill_audit/rubrics/role_rubrics.py` — 4 quality dimensions for roles. Full audits add a zero-weight trust check
 
 Each dimension function returns a `ScoreDimension` with score (0.0-1.0), weight, details, and suggestions.
 
@@ -74,7 +94,7 @@ Format detection lives in `src/skill_audit/parser.py`. To support a new format:
 ## Reporting false positives
 
 If skill-audit flags legitimate content, open an issue with:
-- The content that triggered the false positive
+- A minimal reproduction with credentials and private content removed
 - Which category flagged it
 - Why it's a false positive
 

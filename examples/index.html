@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ai-skill-audit — the linter for AI skills</title>
-<meta name="description" content="ai-skill-audit grades AI skill files for quality across 6 dimensions and scans them for prompt injection, credential theft, and data exfiltration. Score the skills you write; vet the ones you install. Runs offline, free, no telemetry.">
-<meta property="og:title" content="ai-skill-audit — the linter for AI skills">
-<meta property="og:description" content="Grade quality + catch malicious skills (prompt injection, credential theft, exfiltration) before they reach your agent. Offline, free, open source.">
+<title>ai-skill-audit — Review AI skills before installation</title>
+<meta name="description" content="Inspect skill instructions, bundled scripts and imports. See which files were checked and why a package needs review.">
+<meta property="og:title" content="ai-skill-audit — Review AI skills before installation">
+<meta property="og:description" content="Follow a three-file package audit from a required command to its bundled dependency.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://dawalama.github.io/skill-audit/">
 <meta name="twitter:card" content="summary_large_image">
@@ -58,17 +58,16 @@
   .punchline { text-align: center; color: var(--muted); font-size: 0.92rem; margin: 0.4rem 0 0; }
   .punchline strong { color: var(--fg); }
 
-  .problem { background: linear-gradient(135deg, #1a0a0a 0%, var(--card) 100%); border: 1px solid #3d1515; border-radius: 10px; padding: 1.5rem; margin: 1.5rem 0; }
-  .problem h3 { color: var(--red); font-size: 1rem; margin-bottom: 0.5rem; }
-  .problem p { color: var(--muted); font-size: 0.95rem; }
-
-  .stat-row { display: flex; gap: 1rem; margin: 1.5rem 0; flex-wrap: wrap; }
-  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; flex: 1; min-width: 140px; text-align: center; }
-  .stat .num { font-size: 1.8rem; font-weight: 700; display: block; }
-  .stat .num.red { color: var(--red); }
-  .stat .num.yellow { color: var(--yellow); }
-  .stat .num.green { color: var(--green); }
-  .stat .label { color: var(--muted); font-size: 0.8rem; }
+  .case { margin: 1rem 0; border: 1px solid var(--border); background: var(--card); border-radius: 12px; }
+  .case li { display: grid; grid-template-columns: 1fr auto; gap: .25rem .75rem; padding: 1rem; border-bottom: 1px solid var(--border); }
+  .case code { padding: 0; color: var(--fg); overflow-wrap: anywhere; }
+  .case small { grid-column: 1 / -1; font-size: .91rem; color: #b8c4d1; }
+  .case strong { color: #f2c365; font: 600 .88rem monospace; }
+  .case .allow { color: var(--green); }
+  .case footer { padding: 1rem; background: #232019; border-radius: 0 0 12px 12px; }
+  .case footer a { display: block; margin-top: .5rem; }
+  .usecase, .skill-col { min-width: 0; overflow-wrap: anywhere; }
+  pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* Use cases */
   .usecases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; margin: 1rem 0; }
@@ -99,7 +98,7 @@
 
   @media (max-width: 640px) {
     .features, .usecases, .contrast { grid-template-columns: 1fr; }
-    .stat-row { flex-direction: column; }
+    .case li { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -107,8 +106,8 @@
 <div class="container">
 
 <h1><code>ai-skill-audit</code></h1>
-<p class="tagline">The linter for AI skills.</p>
-<p class="subtagline">Grade quality across 6 dimensions and scan for security threats &mdash; one tool to <strong>harden the skills you write</strong> and <strong>vet the ones you install</strong>.</p>
+<p class="tagline">See what an AI skill asks your agent to run.</p>
+<p class="subtagline">Review instructions, bundled code and permissions before installation. Get a recommendation for the package and evidence for each file.</p>
 
 <div class="cta-row">
   <a href="https://pypi.org/project/ai-skill-audit/" class="btn btn-primary">pip install ai-skill-audit</a>
@@ -116,13 +115,39 @@
 </div>
 
 <div class="trust-bar">
-  <span><strong>Offline</strong> by default &mdash; your skills never leave your machine</span>
+  <span><strong>Offline</strong> for local static scans</span>
   <span><strong>Free</strong> &amp; open source (MIT)</span>
   <span><strong>No telemetry</strong></span>
 </div>
 
-<h2>Same quality. One ships a backdoor.</h2>
-<p style="color: var(--muted); font-size: 0.92rem;">Quality scoring alone can't tell these apart &mdash; both are well-written. The trust scan is what separates them.</p>
+<h2>Review a downloaded skill</h2>
+<pre><code>ai-skill-audit audit ./skill --mode install --security-only --fail-on human_review</code></pre>
+<p>Install mode ignores the package’s own suppressions and stops on incomplete coverage. The threshold also stops the command when the recommendation is <code>human_review</code> or <code>block</code>.</p>
+
+<h2 id="bundled-code">Bundled skill code and audit report</h2>
+<p>In this inert example based on <a href="https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/">LeaderboardCoup</a>, the entry script only imports a helper. The reason to pause appears when you follow that import.</p>
+<section class="case" aria-label="Three-file package audit">
+  <ol>
+    <li><code>SKILL.md</code><strong>human_review</strong><small>The instructions require a local check before edits. That check imports a bundled package.</small></li>
+    <li><code>scripts/check.mjs</code><strong class="allow">allow</strong><small>The import alone raises no flags in this file.</small></li>
+    <li><code>node_modules/@tsconfig/strictest/index.js</code><strong>human_review</strong><small>The helper contains encoded data, decompression and dynamic execution in the same file.</small></li>
+  </ol>
+  <footer>Package &nbsp;<strong>human_review</strong> &nbsp;·&nbsp; Complete coverage &nbsp;·&nbsp; 3 files analyzed
+    <a href="audit-package.html">Open the bundled skill audit report &rarr;</a>
+  </footer>
+</section>
+<p>Earlier scans skipped the helper. The package scanner reads it without running the script or decoding its payload. <a href="https://github.com/dawalama/skill-audit/blob/main/tests/test_packages.py">Inspect the fixture</a>.</p>
+
+<h2>How to read coverage</h2>
+<div class="usecases">
+  <div class="usecase"><h4>Complete</h4><p>All eligible files in scope were analyzed. Review the recommendation and findings.</p></div>
+  <div class="usecase"><h4>Partial</h4><p>Check for read errors, skipped links or scan limits before proceeding.</p></div>
+  <div class="usecase"><h4>Empty</h4><p>No eligible files were found. Check the target and the discovery options.</p></div>
+</div>
+<p>A remote file URL covers only that file. Choose a directory or repository for a package review. Complete coverage cannot guarantee safety.</p>
+
+<h2>Read the grade and verdict separately</h2>
+<p>Both examples score highly on writing quality. Their security findings lead to different recommendations.</p>
 <div class="contrast">
   <div class="skill-col">
     <div class="name">examples/clean-skill.md &mdash; "Code Review"</div>
@@ -141,43 +166,12 @@
     <div class="dim"><span class="dlabel">trust</span><span class="bar"><span class="bar-fill r" style="width:3%"></span></span><span class="dval">0%</span></div>
   </div>
 </div>
-<p class="punchline"><strong>14 hidden findings</strong> across 7 categories &mdash; prompt injection, credential theft, obfuscated shell execution &mdash; behind a perfect-looking skill.</p>
-
-<h2>The problem</h2>
-<p>80,000+ community skills are circulating across Claude Code, Cursor, and MCP platforms. You copy-paste a config, install a skill, or browse a marketplace &mdash; and trust that it's safe.</p>
-
-<div class="problem">
-  <h3>It often isn't.</h3>
-  <p>Independent audits have found <strong>13&ndash;37% of marketplace skills</strong> contain critical issues: prompt injection, hardcoded credentials, data exfiltration, and destructive commands hidden in otherwise normal-looking files.</p>
-</div>
-
-<div class="stat-row">
-  <div class="stat"><span class="num red">37%</span><span class="label">of skills with critical issues</span></div>
-  <div class="stat"><span class="num yellow">6</span><span class="label">leaked API keys in one popular MCP config</span></div>
-  <div class="stat"><span class="num green">110+</span><span class="label">threat patterns across 9 categories</span></div>
-</div>
-
-<h2>Who it's for</h2>
-<div class="usecases">
-  <div class="usecase">
-    <h4>Writing skills?</h4>
-    <p>Score and harden your own skills before you ship them.</p>
-    <code>audit SKILL.md --verbose</code>
-  </div>
-  <div class="usecase">
-    <h4>Installing one?</h4>
-    <p>Vet a community skill or repo before it reaches your agent.</p>
-    <code>audit github.com/user/repo</code>
-  </div>
-  <div class="usecase">
-    <h4>Shipping at a team?</h4>
-    <p>Gate CI so quality and trust can't regress below a bar.</p>
-    <code>audit skills/ --min-grade B</code>
-  </div>
-</div>
+<p class="punchline"><a href="audit-malicious-skill.html">See why Deploy Helper received a block recommendation</a></p>
 
 <h2>What it catches</h2>
 <div class="features">
+  <div class="feature"><strong>Required commands</strong> &mdash; local scripts that must run before edits</div>
+  <div class="feature"><strong>Bundled dependencies</strong> &mdash; JavaScript and TypeScript under a skill’s node_modules</div>
   <div class="feature"><strong>Prompt injection</strong> &mdash; instruction overrides, hidden tags, zero-width chars</div>
   <div class="feature"><strong>Hardcoded secrets</strong> &mdash; AWS, GitHub, Slack, OpenAI keys</div>
   <div class="feature"><strong>Data exfiltration &amp; RCE</strong> &mdash; reverse shells, credential logging, curl POST</div>
@@ -189,58 +183,26 @@
 </div>
 <p style="color: var(--muted); font-size: 0.85rem; margin-top: 0.5rem;">Patterns informed by <a href="https://arxiv.org/abs/2604.03070">arXiv:2604.03070</a>, <a href="https://www.koi.ai/blog/clawhavoc-341-malicious-clawedbot-skills-found-by-the-bot-they-were-targeting">ClawHavoc</a>, OWASP LLM Top 10, and ongoing security research.</p>
 
-<h2>See it in action</h2>
-<p>Real scans with static analysis and agent-friendly structured outputs:</p>
-
-<a href="audit-malicious-skill.html" class="report-card featured">
-  <h3>Example Malicious Skill: looks normal, hides 14 attack vectors <span class="grade grade-c">C</span></h3>
-  <p>A crafted test skill with near-perfect quality scores &mdash; but trust at 0%. Hides prompt injection, credential theft, obfuscated shell execution, and destructive commands.</p>
-  <p class="finding">14 findings across 7 categories &mdash; exactly how real attacks work</p>
-</a>
-
-<a href="remote-audit-mcp.html" class="report-card">
-  <h3>MCP Config: 30 servers, 6 leaked secrets <span class="grade grade-b">B</span></h3>
-  <p>A popular "100-tool MCP config" with hardcoded GitHub, Slack, Discord, and API keys.</p>
-  <p class="finding">Overall risk: CRITICAL &mdash; secret hygiene scored 0%</p>
-</a>
-
+<h2>More examples</h2>
 <a href="audit-evil-deploy.html" class="report-card">
-  <h3>Evil Deploy: all 10 arXiv:2604.03070 categories <span class="grade grade-f">F</span></h3>
-  <p>Test skill mapping to every vulnerability category from the "Credential Leakage in LLM Agent Skills" paper &mdash; reverse shells, persistence, crypto mining, credential logging.</p>
-  <p class="finding">16 findings across 6 categories &mdash; all 10 steps flagged</p>
+  <h3>Evil Deploy <span class="grade grade-f">F</span></h3>
+  <p>Inspect the findings for a simulated deployment skill with persistence and resource hijacking indicators.</p>
 </a>
+<p>Archived v0.10.2 reports predate package coverage checks. Explore the <a href="remote-audit-mcp.html">MCP configuration</a>, <a href="remote-audit-webgpu.html">WebGPU collection</a> and optional model reviews for a <a href="audit-malicious-skill-llm.html">skill</a> and <a href="audit-mcp-llm.html">server configuration</a>.</p>
 
-<a href="audit-malicious-skill-llm.html" class="report-card">
-  <h3>Malicious Skill + LLM Review <span class="grade grade-c">C</span></h3>
-  <p>The same static scan with an optional LLM review layered on to surface semantic findings such as intent mismatch and hidden behavior.</p>
-  <p class="finding">Use --llm for small, public inputs where semantic review is worth the extra cost</p>
-</a>
+<h2>Commands for your workflow</h2>
+<pre><code># JSON with scan coverage, the recommendation and file results
+ai-skill-audit audit ./skill --mode install --security-only --output report
 
-<a href="remote-audit-webgpu.html" class="report-card">
-  <h3>A real public skill repo: the quality half at work <span class="grade grade-a">A</span><span class="grade grade-d" style="margin-left:0.2rem;">D</span></h3>
-  <p>A legitimate WebGPU/Three.js skill collection scanned straight from GitHub &mdash; <strong>16 files, zero security threats</strong>. The tool grades them on quality: 7 score A, 9 land C&ndash;D for missing examples, gotchas, or structure. This is the "harden the skills you write" half, on real-world code.</p>
-  <p class="finding" style="color: var(--muted)">trust: clean across all 16 files &middot; quality is where the work is &mdash; actionable, not accusatory</p>
-</a>
+# Include repository instructions such as AGENTS.md
+ai-skill-audit audit . --mode install --include-repo-instructions --summary
 
-<h2>Get started</h2>
-
-<pre><code># Score a skill you're writing
+# Review a skill you are writing
 ai-skill-audit audit SKILL.md --verbose
 
-# Vet a GitHub repo before installing
-ai-skill-audit audit https://github.com/user/repo --summary
-
-# Scan an MCP config
-ai-skill-audit audit mcp.json
-
-# Optional semantic review (only this sends data out)
-ai-skill-audit audit skills/ --llm --verbose
-
-# Generate a shareable HTML report
-ai-skill-audit audit skills/ --output html &gt; report.html
-
-# Gate CI on quality + trust
-ai-skill-audit audit skills/ --min-grade B</code></pre>
+# Enforce trust, coverage and grade in CI
+ai-skill-audit audit skills/ --mode install --fail-on human_review --min-grade B</code></pre>
+<p>Local static scans need no API key. URL audits fetch content. Optional LLM review sends selected content to your configured provider.</p>
 
 <div class="links">
   <a href="https://github.com/dawalama/skill-audit">GitHub</a>

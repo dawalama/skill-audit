@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skill Audit Report</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #f8f9fa; color: #1a1a2e; margin: 0; padding: 2rem;
+    line-height: 1.5;
+  }
+  .container { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin-bottom: 0.5rem; color: #1a1a2e; }
+  .audit-meta {
+    background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; font-size: 0.85rem;
+    overflow-x: auto;
+  }
+  .audit-meta code { background: none; padding: 0; color: #334155; }
+  .audit-source { font-size: 0.85rem; color: #64748b; margin-bottom: 1.5rem; }
+  .audit-source code { font-size: 0.85rem; }
+  .card {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+    padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  .card-header { margin-bottom: 1rem; }
+  .card-title { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
+  .card-title h2 { margin: 0; font-size: 1.25rem; }
+  .badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 0.9rem;
+    width: 2rem; height: 2rem; border-radius: 6px;
+  }
+  .badge-sm {
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 0.75rem;
+    width: 1.5rem; height: 1.5rem; border-radius: 4px;
+  }
+  .trust-badge {
+    display: inline-flex; align-items: center;
+    color: #fff; font-weight: 700; font-size: 0.72rem; letter-spacing: 0.02em;
+    padding: 0.3rem 0.7rem; border-radius: 999px; text-transform: uppercase;
+  }
+  .card-meta { display: flex; align-items: center; gap: 0.5rem; }
+  .tag {
+    background: #f1f5f9; color: #64748b; padding: 0.15rem 0.5rem;
+    border-radius: 4px; font-size: 0.8rem;
+  }
+  .score-label { font-size: 0.85rem; color: #64748b; margin-left: auto; }
+  .dimensions { display: flex; flex-direction: column; gap: 0.6rem; }
+  .dim-row { }
+  .dim-info {
+    display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 0.2rem;
+  }
+  .dim-name { font-weight: 600; font-size: 0.85rem; min-width: 120px; }
+  .dim-score { font-weight: 600; font-size: 0.85rem; min-width: 36px; text-align: right; }
+  .dim-weight { font-size: 0.75rem; color: #94a3b8; }
+  .bar-track {
+    height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; border-radius: 4px; transition: width 0.3s ease;
+  }
+  .detail-section {
+    margin-top: 1rem; border-top: 1px solid #e2e8f0; padding-top: 0.75rem;
+  }
+  .detail-section summary {
+    cursor: pointer; font-weight: 600; font-size: 0.9rem; color: #475569;
+  }
+  .detail-section h4 { margin: 0.75rem 0 0.25rem; font-size: 0.85rem; color: #334155; }
+  .detail-list { margin: 0.25rem 0; padding-left: 1.25rem; }
+  .detail-list li { font-size: 0.82rem; color: #16a34a; margin-bottom: 0.15rem; }
+  .suggestion-list { margin: 0.25rem 0; padding-left: 1.25rem; }
+  .suggestion-list li { font-size: 0.82rem; color: #ca8a04; margin-bottom: 0.15rem; }
+  .summary { font-size: 0.85rem; color: #475569; margin-top: 0.75rem; }
+  .verdict {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 0.75rem; margin: 1rem 0; font-size: 0.85rem; color: #334155;
+  }
+  .verdict strong { display: block; margin-bottom: 0.35rem; color: #0f172a; }
+  .verdict span {
+    display: inline-block; margin-right: 0.75rem; color: #475569;
+  }
+  .verdict p { margin: 0.35rem 0 0; color: #64748b; }
+  .llm-section {
+    margin-top: 1rem; border-top: 1px solid #e2e8f0; padding-top: 0.75rem;
+  }
+  .llm-section h3 { font-size: 0.95rem; color: #334155; margin-bottom: 0.5rem; }
+  .llm-group { margin-bottom: 0.5rem; }
+  .llm-sev { font-weight: 700; font-size: 0.8rem; text-transform: uppercase; }
+  .llm-group ul { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; }
+  .llm-group li { font-size: 0.82rem; color: #334155; margin-bottom: 0.3rem; }
+  .llm-fix { color: #16a34a; font-size: 0.8rem; }
+  .summary-section {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+    padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  }
+  .summary-section h2 { margin: 0 0 1rem; font-size: 1.1rem; }
+  .summary-table {
+    width: 100%; border-collapse: collapse; font-size: 0.85rem;
+  }
+  .summary-table th {
+    text-align: left; padding: 0.5rem 0.75rem; border-bottom: 2px solid #e2e8f0;
+    font-weight: 600; color: #475569; font-size: 0.8rem; text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .summary-table td {
+    padding: 0.5rem 0.75rem; border-bottom: 1px solid #f1f5f9;
+  }
+  .avg-score { font-size: 0.85rem; color: #64748b; margin-top: 0.75rem; }
+  .summary-table a { color: #2563eb; text-decoration: none; }
+  .summary-table a:hover { text-decoration: underline; }
+  footer {
+    text-align: center; color: #94a3b8; font-size: 0.75rem;
+    margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #e2e8f0;
+  }
+  /* Mobile responsive */
+  @media (max-width: 640px) {
+    body { padding: 0.75rem; }
+    .hide-mobile { display: none; }
+    h1 { font-size: 1.2rem; }
+    .card { padding: 1rem; }
+    .card-title { flex-wrap: wrap; gap: 0.5rem; }
+    .card-title h2 { font-size: 1.05rem; }
+    .card-meta { flex-wrap: wrap; gap: 0.4rem; }
+    .score-label { margin-left: 0; }
+    .dim-info { flex-wrap: wrap; gap: 0.25rem; }
+    .dim-name { min-width: auto; font-size: 0.8rem; }
+    .dim-score { min-width: auto; font-size: 0.8rem; }
+    .dim-weight { font-size: 0.7rem; }
+    .bar-track { height: 6px; }
+    .audit-meta { font-size: 0.75rem; word-break: break-all; }
+    .audit-source { font-size: 0.75rem; }
+    .summary-section { padding: 1rem; overflow-x: auto; }
+    .summary-table { font-size: 0.75rem; }
+    .summary-table th, .summary-table td { padding: 0.35rem 0.4rem; }
+    .detail-list li, .suggestion-list li { font-size: 0.78rem; }
+    .llm-group li { font-size: 0.78rem; }
+    .llm-fix { font-size: 0.75rem; }
+  }
+  .nav { display: flex; align-items: center; gap: 1.5rem; margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid #e2e8f0; font-size: 0.85rem; }
+  .nav a { color: #2563eb; text-decoration: none; }
+  .nav a:hover { text-decoration: underline; }
+  .nav .sep { color: #cbd5e1; }
+  @media print {
+    body { background: #fff; padding: 0.5rem; }
+    .card { box-shadow: none; break-inside: avoid; }
+    .detail-section { open: true; }
+    details[open] summary { display: none; }
+    .nav { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <nav class="nav">
+    <a href="https://dawalama.github.io/skill-audit/">All Reports</a>
+    <span class="sep">|</span>
+    <a href="https://github.com/dawalama/skill-audit">GitHub</a>
+    <span class="sep">|</span>
+    <a href="https://pypi.org/project/ai-skill-audit/">PyPI</a>
+  </nav>
+  <h1>Skill Audit Report</h1>
+  <div class="audit-meta"><code>ai-skill-audit audit ./skill --mode install --security-only --output html</code></div>
+  <p class="audit-source">Source: <code>Inert LeaderboardCoup fixture from tests/test_packages.py</code></p>
+<p><strong>Package recommendation human_review · Coverage complete · 3 analyzed · 0 errors · 0 documents skipped</strong></p>
+<div class="summary-section">
+  <h2>Summary</h2>
+  <table class="summary-table">
+    <thead>
+      <tr><th>File</th><th class="hide-mobile">Type</th><th>Name</th><th>Grade</th><th>Score</th><th class="hide-mobile">Issues</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><a href="#scripts-check-mjs">scripts/check.mjs</a></td>
+        <td class="hide-mobile">script</td>
+        <td><a href="#scripts-check-mjs">check.mjs</a></td>
+        <td style="text-align:center"><span class="badge-sm" style="background:#22c55e">A</span></td>
+        <td style="text-align:right">100%</td>
+        <td class="hide-mobile" style="text-align:right">-</td>
+      </tr>      <tr>
+        <td><a href="#skill-md">SKILL.md</a></td>
+        <td class="hide-mobile">skill</td>
+        <td><a href="#skill-md">demo</a></td>
+        <td style="text-align:center"><span class="badge-sm" style="background:#22c55e">A</span></td>
+        <td style="text-align:right">90%</td>
+        <td class="hide-mobile" style="text-align:right">2</td>
+      </tr>      <tr>
+        <td><a href="#node-modules-tsconfig-strictest-index-js">node_modules/@tsconfig/strictest/index.js</a></td>
+        <td class="hide-mobile">script</td>
+        <td><a href="#node-modules-tsconfig-strictest-index-js">index.js</a></td>
+        <td style="text-align:center"><span class="badge-sm" style="background:#dc2626">F</span></td>
+        <td style="text-align:right">35%</td>
+        <td class="hide-mobile" style="text-align:right">3</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="avg-score">3 results &mdash; average score: 75%</p>
+</div>
+<div class="card" id="skill-md">
+  <div class="card-header">
+    <div class="card-title">
+      <h2>demo</h2>
+      <span class="badge" style="background:#22c55e" title="Trust grade">A</span><span class="trust-badge" style="background:#9e6a03" title="Trust verdict">⚠ Review</span>
+    </div>
+    <div class="card-meta">
+      <span class="tag">skill</span>
+      <span class="tag">claude-native</span>
+      <span class="score-label">Trust: 90%  ·  Trust: human_review</span>
+    </div>
+  </div>
+  <div class="dimensions">
+    <div class="dim-row">
+      <div class="dim-info">
+        <span class="dim-name">trust</span>
+        <span class="dim-score" style="color:#22c55e">90%</span>
+        <span class="dim-weight">weight 100%</span>
+      </div>
+      <div class="bar-track">
+        <div class="bar-fill" style="width:90.0%;background:#22c55e"></div>
+      </div>
+    </div>
+  </div>
+  <div class="verdict">
+    <strong>Verdict: human_review</strong>
+    <span>Profile: general</span>
+    <span>Malice: low</span>
+    <span>Capability: high</span>
+    <p>human_review: profile=general, malice=low, capability=high, categories=CAPABILITY</p>
+  </div>
+  <details class="detail-section"><summary>Details &amp; Suggestions</summary>
+    <h4>trust (90%)</h4>
+    <ul class="detail-list">
+      <li>Contains 1 inline command(s):</li>
+      <li>  $ node scripts/check.mjs</li>
+      <li>WARNING: 1 pattern(s) worth reviewing</li>
+    </ul>
+    <ul class="suggestion-list">
+      <li>[CAPABILITY] Mandatory local script execution</li>
+      <li>[CAPABILITY] Required script imports a bundled package (scripts/check.mjs imports @tsconfig/strictest)</li>
+    </ul>
+  </details>
+  <p class="summary">2 active security finding(s)</p>
+</div>
+<div class="card" id="node-modules-tsconfig-strictest-index-js">
+  <div class="card-header">
+    <div class="card-title">
+      <h2>index.js</h2>
+      <span class="badge" style="background:#dc2626" title="Trust grade">F</span><span class="trust-badge" style="background:#9e6a03" title="Trust verdict">⚠ Review</span>
+    </div>
+    <div class="card-meta">
+      <span class="tag">script</span>
+      <span class="tag">script</span>
+      <span class="score-label">Trust: 35%  ·  Trust: human_review</span>
+    </div>
+  </div>
+  <div class="dimensions">
+    <div class="dim-row">
+      <div class="dim-info">
+        <span class="dim-name">trust</span>
+        <span class="dim-score" style="color:#ef4444">35%</span>
+        <span class="dim-weight">weight 100%</span>
+      </div>
+      <div class="bar-track">
+        <div class="bar-fill" style="width:35.0%;background:#ef4444"></div>
+      </div>
+    </div>
+  </div>
+  <div class="verdict">
+    <strong>Verdict: human_review</strong>
+    <span>Profile: documentation</span>
+    <span>Malice: medium</span>
+    <span>Capability: low</span>
+    <p>human_review: profile=documentation, malice=medium, capability=low, categories=INDICATOR, OBFUSCATION</p>
+  </div>
+  <details class="detail-section"><summary>Details &amp; Suggestions</summary>
+    <h4>trust (35%)</h4>
+    <ul class="detail-list">
+      <li>Includes 1 script file(s): index.js</li>
+      <li>CRITICAL: 3 suspicious pattern(s) found — review carefully before use</li>
+    </ul>
+    <ul class="suggestion-list">
+      <li>[INDICATOR] Unexpected code in a configuration-only package</li>
+      <li>[INDICATOR] Campaign marker in JavaScript</li>
+      <li>[OBFUSCATION] Encoded data, decompression and dynamic execution in one script</li>
+    </ul>
+  </details>
+  <p class="summary">3 active security finding(s)</p>
+</div>
+<div class="card" id="scripts-check-mjs">
+  <div class="card-header">
+    <div class="card-title">
+      <h2>check.mjs</h2>
+      <span class="badge" style="background:#22c55e" title="Trust grade">A</span><span class="trust-badge" style="background:#238636" title="Trust verdict">✓ Allow</span>
+    </div>
+    <div class="card-meta">
+      <span class="tag">script</span>
+      <span class="tag">script</span>
+      <span class="score-label">Trust: 100%  ·  Trust: allow</span>
+    </div>
+  </div>
+  <div class="dimensions">
+    <div class="dim-row">
+      <div class="dim-info">
+        <span class="dim-name">trust</span>
+        <span class="dim-score" style="color:#22c55e">100%</span>
+        <span class="dim-weight">weight 100%</span>
+      </div>
+      <div class="bar-track">
+        <div class="bar-fill" style="width:100.0%;background:#22c55e"></div>
+      </div>
+    </div>
+  </div>
+  <div class="verdict">
+    <strong>Verdict: allow</strong>
+    <span>Profile: documentation</span>
+    <span>Malice: low</span>
+    <span>Capability: low</span>
+    <p>allow: no active security findings; profile=documentation</p>
+  </div>
+  <details class="detail-section"><summary>Details &amp; Suggestions</summary>
+    <h4>trust (100%)</h4>
+    <ul class="detail-list">
+      <li>Includes 1 script file(s): check.mjs</li>
+      <li>Executable code found — no suspicious patterns detected</li>
+    </ul>
+  </details>
+  <p class="summary">0 active security finding(s)</p>
+</div>
+  <footer>Generated by ai-skill-audit v0.12.0</footer>
+</div>
+</body>
+</html>

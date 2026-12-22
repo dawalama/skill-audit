@@ -18,6 +18,8 @@ actionable feedback on your own skills and roles.
 
 How to use:
 
+  Review before install: ai-skill-audit audit ./skill --mode install --fail-on human_review
+  Package JSON:          ai-skill-audit audit ./skill --mode install --output report
   Audit a file:           ai-skill-audit audit SKILL.md
   See what's wrong:       ai-skill-audit audit SKILL.md -v
   Audit a directory:      ai-skill-audit audit ~/.ai/skills/
@@ -30,8 +32,8 @@ How to use:
   Check LLM providers:   ai-skill-audit providers
 
 Skills are graded A-F across 6 dimensions: completeness, clarity,
-actionability, safety, testability, and trust. Trust scans for 9 threat
-categories including prompt injection, secrets, and exfiltration.
+actionability, safety, testability, and trust. Package checks connect required
+scripts to bundled imports and report coverage across eligible files.
 
 Static analysis by default (fast, free, offline). Add --llm for deeper
 review using claude CLI, OpenRouter, or Ollama — no LLM SDK needed.
@@ -159,10 +161,15 @@ def audit(
     - Destructive commands (rm -rf, DROP TABLE, force push)
     - Data exfiltration (curl POST, credential file access, netcat)
     - Code obfuscation (eval, base64 decode to shell, dynamic imports)
+    - Mandatory local scripts, bundled imports and encoded JavaScript execution
     - Suspicious URLs (curl|bash, IP addresses, URL shorteners)
     - Privilege escalation (sudo, service modification, privileged containers)
     - Persistence mechanisms (authorized_keys, systemd, shell profiles)
     - Resource hijacking (crypto miners, mining pool connections)
+
+    Use --mode install to reject partial or empty coverage. Add --fail-on
+    human_review to fail on review or block. Use --output report for JSON
+    with scan coverage, the aggregate recommendation and file results.
 
     Use --llm for deeper analysis: intent mismatch detection, sophisticated
     prompt injection, and semantic quality review. Uses claude CLI (zero config),

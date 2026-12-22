@@ -45,7 +45,7 @@ uv run ai-skill-audit audit path/to/repo --include-repo-instructions --summary
 Gate in CI on trust verdict (`warn`, `human_review`, `block`):
 
 ```bash
-uv run ai-skill-audit audit path/to/repo --fail-on block
+uv run ai-skill-audit audit path/to/repo --mode install --fail-on human_review
 ```
 
 Audit a public GitHub repo:
@@ -103,7 +103,10 @@ For install decisions, prefer security-only mode. Full audit mode also judges
 whether the skill is clear, complete, and useful; that is valuable for review,
 but it should not be confused with install safety.
 
-Prefer the `verdict` field in JSON/TOON output for first-pass decisions. It separates raw findings from interpretation:
+Start with `scan.coverage` and `scan.recommendation`. For example, the
+[bundled skill report](https://dawalama.github.io/skill-audit/audit-package.html)
+shows `allow` on the entry script and `human_review` on the package. A file verdict
+cannot override the package decision. Use each file’s `verdict` to understand why the scanner flagged it.
 
 - `profile`: what kind of artifact this appears to be
 - `recommendation`: `allow`, `warn`, `human_review`, or `block`
@@ -122,14 +125,9 @@ For remote audits, target-controlled `.skill-audit-ignore` files and inline supp
 
 Do not suppress evidence just because a provider is reputable.
 
-Recommended agent behavior:
-
-1. Preserve all raw findings.
-2. Note provider reputation separately.
-3. Ask whether the risky capability is expected for the skill profile.
-4. Downgrade decision severity only when the risk is expected and the user has approved the capability.
-
-Example: a deployment skill from a reputable provider may legitimately run `git`, cloud CLIs, or shell commands. That can change the decision from `block` to `warn`, but the finding should remain visible.
+Keep the original recommendation and evidence. Record any explicit user
+approval separately. A familiar publisher or marketplace badge cannot override
+a coverage error or lower a finding’s severity.
 
 ## Remote Audit Safety
 
@@ -147,14 +145,17 @@ Agents should not:
 
 ## Suggested Agent Decision Policy
 
-Use this simple policy until a dedicated service policy engine exists:
+Use the strongest applicable action. Treat a failed command, missing report or
+unknown coverage as an incomplete review.
 
 | Condition | Agent action |
 |-----------|--------------|
-| Active critical finding | Block or ask for explicit approval |
-| Active high finding | Human review required |
-| Only medium/low findings | Warn and summarize |
-| No active findings in security-only mode | Allow |
-| No active findings in full mode but grade C/D/F | Warn about quality |
+| Package recommendation is `block` | Stop and explain the blocking findings. |
+| Coverage is `partial` or `empty` | Stop and identify missing files, errors or scan limits. |
+| Package recommendation is `human_review` | Wait for a human to review the evidence. |
+| Package recommendation is `warn` | Summarize the flagged capabilities and confirm they fit the task. |
+| Coverage is `complete` and recommendation is `allow` | Continue the normal approval process within the user’s authorization. |
+| Low quality grade | Report documentation issues separately. |
 
-The service wrapper project should implement this as a structured API policy decision.
+A successful exit alone cannot authorize installation. Use `--fail-on human_review`
+with `--mode install` to enforce both the trust threshold and complete coverage.

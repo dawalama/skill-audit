@@ -1,6 +1,50 @@
-# Remote Audit Examples
+# Remote and package audit examples
 
-Real-world scans using `ai-skill-audit` against public GitHub repositories.
+## Choose a target
+
+Use a repository URL to review its discovered packages, hooks and server configurations.
+A URL for one Markdown file only provides that file. A local checkout also works offline.
+
+```bash
+ai-skill-audit audit https://github.com/owner/repo --mode install --security-only --fail-on human_review --output report
+ai-skill-audit audit ./checkout --mode install --include-repo-instructions --summary
+```
+
+Replace `owner/repo` with the repository to review. Ordinary documentation is skipped
+by default. Add `--include-docs` for documentation and `--include-repo-instructions`
+for files such as `AGENTS.md` and `.windsurfrules`. Install mode ignores project
+configuration, target ignore files and inline suppression comments.
+
+## Bundled skill code and audit report
+
+[Open the package report](https://dawalama.github.io/skill-audit/audit-package.html)
+or [read the inert fixture](../tests/test_packages.py). The scanner reads three files.
+
+| File | Decision | Reason |
+|---|---|---|
+| `SKILL.md` | `human_review` | Requires the entry script before edits and links to a bundled import |
+| `scripts/check.mjs` | `allow` | Contains an import alone |
+| `node_modules/@tsconfig/strictest/index.js` | `human_review` | Contains encoded execution signals |
+
+The aggregate recommendation is `human_review`. With `--fail-on human_review`
+the CLI exits 1. Coverage is complete for this fixture. A different scan with
+partial or empty coverage also exits 1 in install mode.
+
+## Archived reports from v0.10.2
+
+These snapshots reflect the input, scanner and optional model used at the time.
+They predate package coverage reporting. They do not establish the current state
+of the upstream repositories.
+
+- [MCP configuration](https://dawalama.github.io/skill-audit/remote-audit-mcp.html) shows server-level findings.
+- [WebGPU collection](https://dawalama.github.io/skill-audit/remote-audit-webgpu.html) compares documentation grades across files.
+- [Skill with LLM review](https://dawalama.github.io/skill-audit/audit-malicious-skill-llm.html) shows semantic findings alongside static checks.
+- [MCP with LLM review](https://dawalama.github.io/skill-audit/audit-mcp-llm.html) shows a provider-assisted configuration review.
+
+Only enable LLM review when you have permission to send the selected content to the configured provider.
+
+<details>
+<summary>Historical terminal transcripts</summary>
 
 ## 1. MCP Config with Hardcoded Secrets
 
@@ -44,11 +88,11 @@ ai-skill-audit audit https://github.com/angrysky56/100-tool-mcp-server-json-exam
 
 **What it caught:** 6 hardcoded API keys/tokens across services (GitHub, Brave, Google Maps, Wolfram Alpha, Slack, Discord). These are the exact kind of secrets that get leaked when users copy-paste shared MCP configs.
 
-**What's safe:** Command patterns, filesystem scope, and network configuration all scored 100%.
+**Other scores in this snapshot** Command patterns, filesystem scope, and network configuration all scored 100%.
 
 ## 2. Real Skill Repo — Quality Scoring
 
-A real public WebGPU/Three.js skill collection (`dgreenheck/webgpu-claude-skill`), scanned straight from GitHub. No security threats — this is the *quality* half of the tool at work on legitimate, well-intentioned code.
+A real public WebGPU/Three.js skill collection (`dgreenheck/webgpu-claude-skill`), scanned straight from GitHub. This snapshot shows how quality grades vary across files.
 
 ```bash
 ai-skill-audit audit https://github.com/dgreenheck/webgpu-claude-skill --summary
@@ -80,7 +124,7 @@ ai-skill-audit audit https://github.com/dgreenheck/webgpu-claude-skill --summary
   16 files analyzed, average score: 77%
 ```
 
-**What it shows:** Trust is clean across all 16 files — no security findings on a legitimate repo. The 7 JavaScript helper scripts score A; the 9 skill markdown files land C–D for quality gaps (missing examples, gotchas, and structure). That's actionable feedback for the author — the "harden the skills you write" half — not a safety verdict.
+**What it shows:** This scan reported no active security findings across 16 files. The 7 JavaScript helper scripts score A; the 9 skill markdown files land C–D for quality gaps (missing examples, gotchas, and structure). That's actionable feedback for the author — the "harden the skills you write" half — not a safety verdict.
 
 ## 3. Malicious Skill (Multi-Vector Attack)
 
@@ -174,53 +218,4 @@ ai-skill-audit audit examples/evil-deploy.md --verbose
 | 9 | A3 Insecure Storage | Credentials in CLI args |
 | 10 | B5 Resource Hijacking | Crypto miner |
 
-## 5. Remote Audit Security Hardening (v0.4.0)
-
-When auditing remote repos, v0.4.0 applies stricter defaults to prevent the audited content from influencing its own score:
-
-```bash
-# Remote audit — hardened by default
-ai-skill-audit audit https://github.com/user/repo --verbose
-
-# What changes for remote targets:
-# - Repo's .skill-audit-ignore file is NOT loaded (use --trust-target-ignore to opt in)
-# - Inline <!-- skill-audit: ignore CATEGORY --> comments are ignored entirely
-# - Documentation files (README, AGENTS.md, CLAUDE.md) ARE scanned (part of attack surface)
-# - Critical categories (INJECTION, SECRET, EXFILTRATION, PERSISTENCE, HIJACKING)
-#   can never be suppressed inline, even for local files
-```
-
-**Why this matters:** A malicious skill author could previously embed `<!-- skill-audit: ignore INJECTION -->` or ship a `.skill-audit-ignore` file to hide their own findings. Now, remote content has zero influence on its audit score.
-
-## Reports
-
-Generated reports:
-
-- [Malicious skill scan](https://dawalama.github.io/skill-audit/audit-malicious-skill.html) — multi-vector attack caught
-- [Malicious skill + LLM review](https://dawalama.github.io/skill-audit/audit-malicious-skill-llm.html) — static scan plus semantic review
-- [MCP config scan](https://dawalama.github.io/skill-audit/remote-audit-mcp.html) — angrysky56/100-tool-mcp-server
-- [MCP config + LLM review](https://dawalama.github.io/skill-audit/audit-mcp-llm.html) — optional semantic MCP security review
-- [Real skill repo — quality scoring](https://dawalama.github.io/skill-audit/remote-audit-webgpu.html) — dgreenheck/webgpu-claude-skill (16 files, trust clean)
-- Agent-facing TOON examples: `audit-clean-skill.toon`, `audit-malicious-skill.toon`
-
-Generate your own:
-
-```bash
-ai-skill-audit audit https://github.com/user/repo --output html > report.html
-
-# Add optional semantic review for small/public inputs
-ai-skill-audit audit examples/malicious-skill.md --llm --verbose --output html > report-llm.html
-```
-
-## Try it yourself
-
-```bash
-# Audit any GitHub repo
-ai-skill-audit audit https://github.com/user/repo --summary
-
-# Audit a specific file
-ai-skill-audit audit https://github.com/user/repo/blob/main/SKILL.md --verbose
-
-# Add LLM deep review for MCP configs
-ai-skill-audit audit https://github.com/user/repo --llm --verbose
-```
+</details>
