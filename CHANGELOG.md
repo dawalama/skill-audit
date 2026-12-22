@@ -6,6 +6,18 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-22
+
+### Added
+- Scan bundled JavaScript and TypeScript in skill directories and flag encoded execution, mandatory scripts and bundled imports.
+- Add install mode, coverage reporting, `--fail-on-incomplete`, and `--output report` for aggregate JSON.
+- Discover agent directories for Codex, Windsurf and other agents. Include `.windsurfrules` with `--include-repo-instructions`.
+
+### Changed
+- Full role audits run trust checks independently of the role grade.
+- Local manifest audits include package scripts. Security recommendations no longer depend on documentation grades.
+- Unreadable scripts now require review. LLM and MCP summaries use neutral wording.
+
 ## [0.11.1] - 2026-12-17
 
 ### Fixed
